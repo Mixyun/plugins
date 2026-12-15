@@ -2,6 +2,7 @@
 // Checks registry.json against the plugin folders and their manifests.
 // No dependencies: run with `node scripts/validate.mjs`.
 
+import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const FILE_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
 const PERMISSIONS = new Set(["network", "notifications", "storage", "playback"]);
 const MAX_FILES = 64;
 const errors = [];
@@ -20,6 +22,11 @@ function fail(message) {
 
 function validFile(name) {
   return typeof name === "string" && FILE_RE.test(name) && path.posix.normalize(name) === name && !name.includes("..");
+}
+
+async function fileSHA256(file) {
+  const data = await readFile(file);
+  return createHash("sha256").update(data).digest("hex");
 }
 
 function sameSet(a, b) {
@@ -97,6 +104,7 @@ async function checkEntry(kind, entry, folder, seen) {
     return;
   }
 
+  const existingFiles = new Set();
   for (const file of entry.files) {
     if (!validFile(file)) continue;
     const full = path.join(dir, ...file.split("/"));
@@ -107,8 +115,42 @@ async function checkEntry(kind, entry, folder, seen) {
     try {
       const st = await lstat(full);
       if (!st.isFile()) fail(`${where}: ${file} is not a regular file`);
+      else existingFiles.add(file);
     } catch {
       fail(`${where}: listed file ${file} does not exist`);
+    }
+  }
+
+  const checksums = entry.checksums;
+  if (!checksums || typeof checksums !== "object" || Array.isArray(checksums)) {
+    fail(`${where}: checksums must map each file to its SHA-256`);
+  } else {
+    for (const file of entry.files) {
+      if (!validFile(file)) continue;
+      if (!Object.prototype.hasOwnProperty.call(checksums, file)) {
+        fail(`${where}: checksums is missing ${file}`);
+        continue;
+      }
+      const expected = checksums[file];
+      if (typeof expected !== "string" || !SHA256_RE.test(expected)) {
+        fail(`${where}: checksums for ${file} must be 64 lowercase hex characters`);
+        continue;
+      }
+      if (!existingFiles.has(file)) continue;
+      const full = path.join(dir, ...file.split("/"));
+      try {
+        const actual = await fileSHA256(full);
+        if (actual !== expected) {
+          fail(`${where}: checksums for ${file} is ${expected}, actual ${actual}`);
+        }
+      } catch (err) {
+        fail(`${where}: cannot hash ${file} (${err.code ?? err.message})`);
+      }
+    }
+    for (const file of Object.keys(checksums)) {
+      if (!entry.files.includes(file)) {
+        fail(`${where}: checksums lists ${JSON.stringify(file)}, which is not in files`);
+      }
     }
   }
 

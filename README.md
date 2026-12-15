@@ -58,6 +58,10 @@ README.md
       "description": "一句话说明插件做什么。",
       "path": "plugins/remaining-time",
       "files": ["plugin.json", "index.js"],
+      "checksums": {
+        "plugin.json": "<plugin.json 的 64 位小写十六进制 SHA-256>",
+        "index.js": "<index.js 的 64 位小写十六进制 SHA-256>"
+      },
       "permissions": ["playback"],
       "api": 2
     }
@@ -73,6 +77,7 @@ README.md
   - `name`、`version`、`author`、`description`：必填，且与 `plugin.json` 保持一致；`version` 为语义化版本（如 `1.0.0`）。
   - `path`：固定为 `plugins/<id>`。
   - `files`：相对于插件目录的文件列表（1–64 个），不能是绝对路径或包含 `.`、`..` 路径段；必须包含 `plugin.json` 和 `main` 指定的 `.js` 文件，并与 `plugin.json` 的 `files` 集合一致。索引只下载这里列出的文件。
+  - `checksums`：必填对象，键必须与 `files` 完全一致，值为对应文件内容的 64 位小写十六进制 SHA-256。旧版 Mixyun 会忽略未知字段，仍可正常读取；新版客户端可用它校验下载文件。
   - `permissions`：与 `plugin.json` 一致，只能使用下方权限表中的值。
   - `api`：固定为 `2`，表示适用于 Mixyun 当前的插件 API。
 
@@ -130,6 +135,7 @@ README.md
 - `registry.json` 是合法 JSON，`version` 为 1，省略 `baseUrl`，`themes` 与 `plugins` 为数组；
 - 每个条目的 `id` 唯一且合法，`path` 必须等于所在类型的 `<folder>/<id>`；
 - `files` 中的路径安全、无目录穿越，且每个列出的文件都真实存在且为普通文件；
+- `checksums` 与 `files` 的键集合完全一致，每个值都是 64 位小写十六进制，并与实际文件内容的 SHA-256 匹配；
 - `plugin.json` 存在且可解析，其 `id`、`name`、`version`、`author`、`description`、`permissions`、`api` 与索引一致；
 - `plugin.json` 的 `main` 是合法的 `.js` 文件并包含在 `files` 中，索引与清单的 `files` 集合一致；
 - `plugins/` 下每个插件文件夹都在 `registry.json` 中有对应条目，避免遗漏登记。
