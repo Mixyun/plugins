@@ -140,4 +140,4 @@ README.md
 - `plugin.json` 的 `main` 是合法的 `.js` 文件并包含在 `files` 中，索引与清单的 `files` 集合一致；
 - `plugins/` 下每个插件文件夹都在 `registry.json` 中有对应条目，避免遗漏登记。
 
-工作流 `.github/workflows/validate.yml` 在 Pull Request 和推送到 `main` 时运行同一脚本。
+工作流 `.github/workflows/validate.yml` 在 Pull Request 和推送到 `main` 时运行同一脚本，并执行 `tests/` 下的最小回归测试（`node --test tests/*.test.mjs`）。

@@ -18,3 +18,5 @@ jobs:
           node-version: "20"
       - name: Check registry.json and plugin manifests
         run: node scripts/validate.mjs
+      - name: Run regression tests
+        run: node --test tests/*.test.mjs

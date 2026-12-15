@@ -45,12 +45,18 @@ async function readJSON(file, label) {
     fail(`${label}: cannot read (${err.code ?? err.message})`);
     return null;
   }
+  let value;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch (err) {
     fail(`${label}: invalid JSON (${err.message})`);
     return null;
   }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    fail(`${label}: must be a non-empty JSON object`);
+    return null;
+  }
+  return value;
 }
 
 async function checkEntry(kind, entry, folder, seen) {
@@ -166,13 +172,28 @@ async function checkEntry(kind, entry, folder, seen) {
   if (manifest.api !== 2 || entry.api !== 2) {
     fail(`${where}: api must be 2 in both registry and ${manifestName}`);
   }
-  if (Array.isArray(manifest.permissions)) {
-    for (const perm of manifest.permissions) {
-      if (!PERMISSIONS.has(perm)) fail(`${where}: unknown permission ${JSON.stringify(perm)}`);
+  const manifestPermissionsOk =
+    manifest.permissions === undefined || Array.isArray(manifest.permissions);
+  const entryPermissionsOk =
+    entry.permissions === undefined || Array.isArray(entry.permissions);
+  if (!manifestPermissionsOk) fail(`${where}: ${manifestName} permissions must be an array`);
+  if (!entryPermissionsOk) fail(`${where}: permissions must be an array`);
+  if (manifestPermissionsOk && entryPermissionsOk) {
+    const manifestPermissions = manifest.permissions ?? [];
+    const entryPermissions = entry.permissions ?? [];
+    for (const perm of manifestPermissions) {
+      if (typeof perm !== "string" || !PERMISSIONS.has(perm)) {
+        fail(`${where}: ${manifestName} has unknown permission ${JSON.stringify(perm)}`);
+      }
     }
-  }
-  if (!sameSet(manifest.permissions ?? [], entry.permissions ?? [])) {
-    fail(`${where}: permissions in registry and ${manifestName} differ`);
+    for (const perm of entryPermissions) {
+      if (typeof perm !== "string" || !PERMISSIONS.has(perm)) {
+        fail(`${where}: registry has unknown permission ${JSON.stringify(perm)}`);
+      }
+    }
+    if (!sameSet(manifestPermissions, entryPermissions)) {
+      fail(`${where}: permissions in registry and ${manifestName} differ`);
+    }
   }
   if (kind === "plugins") {
     if (typeof manifest.main !== "string" || !validFile(manifest.main) || !manifest.main.endsWith(".js")) {

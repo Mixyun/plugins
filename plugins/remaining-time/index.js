@@ -5,9 +5,9 @@
 const icon =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 
-function formatMs(ms) {
+function formatMs(ms, round = Math.round) {
   if (!Number.isFinite(ms) || ms <= 0) return "0:00";
-  const total = Math.max(0, Math.round(ms / 1000));
+  const total = Math.max(0, round(ms / 1000));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = total % 60;
@@ -20,15 +20,20 @@ function formatMs(ms) {
 function summary(api) {
   const state = api.player.state();
   const speed = state.speed > 0 ? state.speed : 1;
+  const position = Number.isFinite(state.positionMs) ? state.positionMs : 0;
   const trackLeft =
-    state.track && state.durationMs > 0
-      ? Math.max(0, (state.durationMs - state.positionMs) / speed)
-      : 0;
+    state.track && Number.isFinite(state.durationMs) && state.durationMs > 0
+      ? Math.max(0, (state.durationMs - position) / speed)
+      : null;
   let queueLeft = 0;
-  if (state.index >= 0 && Array.isArray(state.queue)) {
+  let queueUnknown = false;
+  const hasNext =
+    state.index >= 0 && Array.isArray(state.queue) && state.queue.length > state.index + 1;
+  if (hasNext) {
     for (let i = state.index + 1; i < state.queue.length; i++) {
-      const duration = state.queue[i].durationMs;
+      const duration = state.queue[i] && state.queue[i].durationMs;
       if (Number.isFinite(duration) && duration > 0) queueLeft += duration;
+      else queueUnknown = true;
     }
   }
   const track = state.track;
@@ -39,21 +44,30 @@ function summary(api) {
           .filter(Boolean)
           .join(", ")
       : "";
-  const hasNext = state.index >= 0 && Array.isArray(state.queue) && state.queue.length > state.index + 1;
   return {
     state,
     trackLeft,
     queueLeft,
+    queueUnknown,
     hasNext,
     title: track ? track.title : "",
     artists,
   };
 }
 
+function trackLeftLine(info) {
+  return info.trackLeft === null ? "Duration unknown" : formatMs(info.trackLeft) + " left";
+}
+
 function queueLine(info) {
-  return info.hasNext
-    ? "Queue after this track: " + formatMs(info.queueLeft)
-    : "Last track in the queue";
+  if (!info.hasNext) return "Last track in the queue";
+  if (!info.queueUnknown) return "Queue after this track: " + formatMs(info.queueLeft);
+  if (info.queueLeft > 0) {
+    return (
+      "Queue after this track: at least " + formatMs(info.queueLeft, Math.floor)
+    );
+  }
+  return "Queue after this track: unknown";
 }
 
 function mount(api, view, build) {
@@ -89,7 +103,7 @@ export default function activate(api) {
         return;
       }
       api.ui.toast(
-        "Current track: " + formatMs(info.trackLeft) + " left. " + queueLine(info) + ".",
+        "Current track: " + trackLeftLine(info) + ". " + queueLine(info) + ".",
       );
     },
   });
@@ -114,7 +128,7 @@ export default function activate(api) {
             elements: [text("Nothing is playing.", { size: "subtitle", tone: "muted" })],
           };
         }
-        const current = formatMs(info.trackLeft);
+        const current = trackLeftLine(info);
         const queue = queueLine(info);
         return {
           key: info.title + "|" + info.artists + "|" + current + "|" + queue,
@@ -123,7 +137,12 @@ export default function activate(api) {
               text(info.title || "Unknown track", { size: "subtitle" }),
               info.artists ? text(info.artists, { tone: "muted" }) : null,
               heading("Remaining"),
-              text(current + " left in this track", { size: "title", tone: "accent" }),
+              text(
+                current === "Duration unknown"
+                  ? current
+                  : current + " in this track",
+                { size: "title", tone: "accent" },
+              ),
               text(queue),
             ]),
           ],
@@ -145,12 +164,12 @@ export default function activate(api) {
             elements: [text("Nothing is playing.", { size: "small", tone: "muted" })],
           };
         }
-        const current = formatMs(info.trackLeft);
+        const current = trackLeftLine(info);
         const queue = queueLine(info);
         return {
           key: current + "|" + queue,
           elements: [
-            text(current + " left", { size: "subtitle", tone: "accent" }),
+            text(current, { size: "subtitle", tone: "accent" }),
             text(queue, { size: "small", tone: "muted" }),
           ],
         };

@@ -15,7 +15,7 @@
       ],
       "checksums": {
         "plugin.json": "4ffd01f8e056fad2c057cdd0def620733faee2d7462dc571381fa22e102133a9",
-        "index.js": "f9c0b1d10774759da44c18be8f40145201953cbb8bc801d57337aa2efb8171cd"
+        "index.js": "a1f3d80f7e6a79b25441eeb57bb7a71316b787a3c91e9aaeb2de48c512f00ac8"
       },
       "permissions": [
         "playback"
