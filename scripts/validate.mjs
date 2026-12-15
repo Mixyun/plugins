@@ -238,7 +238,7 @@ if (registry) {
   if (typeof registry !== "object" || Array.isArray(registry)) {
     fail("registry.json: must be an object");
   } else {
-    if (registry.version !== 1) fail("registry.json: version must be 1");
+    if (registry.version !== 2) fail("registry.json: version must be 2");
     if (Object.prototype.hasOwnProperty.call(registry, "baseUrl")) {
       fail("registry.json: baseUrl must be omitted so paths resolve next to this registry");
     }

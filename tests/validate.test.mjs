@@ -51,6 +51,17 @@ test("accepts the current registry", (t) => {
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("requires registry version 2", (t) => {
+  const dir = fixture(t);
+  const registryPath = path.join(dir, "registry.json");
+  const registry = readJSON(registryPath);
+  registry.version = 1;
+  writeJSON(registryPath, registry);
+  const result = validate(dir);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /registry\.json: version must be 2/);
+});
+
 test("rejects falsy registry JSON values", (t) => {
   for (const value of ["null", "false", "0", '""', "[]"]) {
     const dir = fixture(t);
