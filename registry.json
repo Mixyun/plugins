@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "themes": [],
+  "plugins": [
+    {
+      "id": "remaining-time",
+      "name": "Remaining Time",
+      "version": "1.0.0",
+      "author": "Shizuku11451",
+      "description": "在播放页和侧边栏显示当前曲目与队列的剩余时间。",
+      "path": "plugins/remaining-time",
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "checksums": {
+        "plugin.json": "4ffd01f8e056fad2c057cdd0def620733faee2d7462dc571381fa22e102133a9",
+        "index.js": "a1f3d80f7e6a79b25441eeb57bb7a71316b787a3c91e9aaeb2de48c512f00ac8"
+      },
+      "permissions": [
+        "playback"
+      ],
+      "api": 2
+    }
+  ]
+}
