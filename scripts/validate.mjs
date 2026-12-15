@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// Checks registry.json against the plugin folders and their manifests.
+// No dependencies: run with `node scripts/validate.mjs`.
+
+import { lstat, readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const FILE_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
+const PERMISSIONS = new Set(["network", "notifications", "storage", "playback"]);
+const MAX_FILES = 64;
+const errors = [];
+
+function fail(message) {
+  errors.push(message);
+}
+
+function validFile(name) {
+  return typeof name === "string" && FILE_RE.test(name) && path.posix.normalize(name) === name && !name.includes("..");
+}
+
+function sameSet(a, b) {
+  const left = new Set(a);
+  const right = new Set(b);
+  if (left.size !== right.size) return false;
+  for (const item of left) if (!right.has(item)) return false;
+  return true;
+}
+
+async function readJSON(file, label) {
+  let text;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (err) {
+    fail(`${label}: cannot read (${err.code ?? err.message})`);
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    fail(`${label}: invalid JSON (${err.message})`);
+    return null;
+  }
+}
+
+async function checkEntry(kind, entry, folder, seen) {
+  const where = `${kind} entry ${JSON.stringify(entry?.id ?? "?")}`;
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    fail(`${where}: must be an object`);
+    return;
+  }
+  if (typeof entry.id !== "string" || !ID_RE.test(entry.id)) {
+    fail(`${where}: id must match ${ID_RE}`);
+    return;
+  }
+  if (seen.has(entry.id)) fail(`${where}: duplicate id`);
+  seen.add(entry.id);
+
+  if (typeof entry.name !== "string" || !entry.name.trim() || entry.name.length > 60) {
+    fail(`${where}: name is required and at most 60 characters`);
+  }
+  if (typeof entry.version !== "string" || !VERSION_RE.test(entry.version)) {
+    fail(`${where}: version must be a semantic version`);
+  }
+  if (typeof entry.author !== "string" || !entry.author.trim()) {
+    fail(`${where}: author is required`);
+  }
+  if (entry.description !== undefined && typeof entry.description !== "string") {
+    fail(`${where}: description must be a string`);
+  }
+  if (entry.path !== `${folder}/${entry.id}`) {
+    fail(`${where}: path must be ${folder}/${entry.id}`);
+  }
+  if (!Array.isArray(entry.files) || entry.files.length === 0 || entry.files.length > MAX_FILES) {
+    fail(`${where}: files must list 1 to ${MAX_FILES} files`);
+    return;
+  }
+  for (const file of entry.files) {
+    if (!validFile(file)) fail(`${where}: invalid file path ${JSON.stringify(file)}`);
+  }
+  const manifestName = kind === "plugins" ? "plugin.json" : "theme.json";
+  if (!entry.files.includes(manifestName)) fail(`${where}: files must list ${manifestName}`);
+
+  const dir = path.join(root, folder, entry.id);
+  let info;
+  try {
+    info = await lstat(dir);
+  } catch {
+    fail(`${where}: folder ${folder}/${entry.id} does not exist`);
+    return;
+  }
+  if (!info.isDirectory()) {
+    fail(`${where}: ${folder}/${entry.id} is not a directory`);
+    return;
+  }
+
+  for (const file of entry.files) {
+    if (!validFile(file)) continue;
+    const full = path.join(dir, ...file.split("/"));
+    if (!full.startsWith(dir + path.sep)) {
+      fail(`${where}: file ${file} escapes the plugin folder`);
+      continue;
+    }
+    try {
+      const st = await lstat(full);
+      if (!st.isFile()) fail(`${where}: ${file} is not a regular file`);
+    } catch {
+      fail(`${where}: listed file ${file} does not exist`);
+    }
+  }
+
+  const manifest = await readJSON(path.join(dir, manifestName), `${folder}/${entry.id}/${manifestName}`);
+  if (!manifest) return;
+  if (manifest.id !== entry.id) fail(`${where}: ${manifestName} id is ${JSON.stringify(manifest.id)}`);
+  for (const key of ["name", "version", "author"]) {
+    if (manifest[key] !== entry[key]) fail(`${where}: ${manifestName} ${key} does not match registry`);
+  }
+  if ((manifest.description ?? "") !== (entry.description ?? "")) {
+    fail(`${where}: ${manifestName} description does not match registry`);
+  }
+  if (manifest.api !== 2 || entry.api !== 2) {
+    fail(`${where}: api must be 2 in both registry and ${manifestName}`);
+  }
+  if (Array.isArray(manifest.permissions)) {
+    for (const perm of manifest.permissions) {
+      if (!PERMISSIONS.has(perm)) fail(`${where}: unknown permission ${JSON.stringify(perm)}`);
+    }
+  }
+  if (!sameSet(manifest.permissions ?? [], entry.permissions ?? [])) {
+    fail(`${where}: permissions in registry and ${manifestName} differ`);
+  }
+  if (kind === "plugins") {
+    if (typeof manifest.main !== "string" || !validFile(manifest.main) || !manifest.main.endsWith(".js")) {
+      fail(`${where}: ${manifestName} main must be a .js file in the plugin`);
+    } else if (!entry.files.includes(manifest.main)) {
+      fail(`${where}: files must list main ${manifest.main}`);
+    }
+    if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
+      fail(`${where}: ${manifestName} must list its files`);
+    } else {
+      for (const file of manifest.files) {
+        if (!validFile(file)) fail(`${where}: ${manifestName} has invalid file path ${JSON.stringify(file)}`);
+      }
+      if (!sameSet(manifest.files, entry.files)) {
+        fail(`${where}: files in registry and ${manifestName} differ`);
+      }
+    }
+  }
+}
+
+async function checkFolderIndex(folder, ids) {
+  let entries = [];
+  try {
+    entries = await readdir(path.join(root, folder), { withFileTypes: true });
+  } catch (err) {
+    if (err.code !== "ENOENT") fail(`${folder}/: cannot read (${err.message})`);
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    if (!ids.has(entry.name)) fail(`${folder}/${entry.name}: folder is not listed in registry.json`);
+  }
+}
+
+const registry = await readJSON(path.join(root, "registry.json"), "registry.json");
+if (registry) {
+  if (typeof registry !== "object" || Array.isArray(registry)) {
+    fail("registry.json: must be an object");
+  } else {
+    if (registry.version !== 1) fail("registry.json: version must be 1");
+    if (Object.prototype.hasOwnProperty.call(registry, "baseUrl")) {
+      fail("registry.json: baseUrl must be omitted so paths resolve next to this registry");
+    }
+    if (!Array.isArray(registry.themes)) fail("registry.json: themes must be an array");
+    if (!Array.isArray(registry.plugins)) fail("registry.json: plugins must be an array");
+    for (const [folder, entries] of [
+      ["themes", registry.themes],
+      ["plugins", registry.plugins],
+    ]) {
+      if (!Array.isArray(entries)) continue;
+      const seen = new Set();
+      for (const entry of entries) {
+        await checkEntry(folder === "themes" ? "themes" : "plugins", entry, folder, seen);
+      }
+      await checkFolderIndex(folder, seen);
+    }
+  }
+}
+
+if (errors.length) {
+  console.error(`registry check failed with ${errors.length} problem(s):`);
+  for (const error of errors) console.error(`- ${error}`);
+  process.exit(1);
+}
+const pluginCount = Array.isArray(registry?.plugins) ? registry.plugins.length : 0;
+const themeCount = Array.isArray(registry?.themes) ? registry.themes.length : 0;
+console.log(`registry check passed: ${pluginCount} plugin(s), ${themeCount} theme(s)`);
