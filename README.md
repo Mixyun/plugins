@@ -47,7 +47,7 @@ README.md
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "themes": [],
   "plugins": [
     {
@@ -69,7 +69,7 @@ README.md
 }
 ```
 
-- `version`：索引格式版本，当前固定为 `1`。
+- `version`：索引格式版本，当前固定为 `2`，与 Mixyun 原生市场的索引格式一致；该格式支持每个条目的 `checksums` 逐文件校验。旧客户端不校验此字段，仍可读取。
 - `baseUrl`：必须省略。Mixyun 会以 `registry.json` 的 URL 所在目录作为基准，插件文件按 `path` 拼接下载地址。
 - `themes` / `plugins`：数组，当前只收录插件，`themes` 保持为空数组。若以后收录主题，`path` 必须是 `themes/<id>`，清单为 `theme.json`。
 - 每个插件条目：
@@ -132,7 +132,7 @@ README.md
 
 `scripts/validate.mjs` 只依赖 Node.js 内置模块，检查以下索引与清单路径一致性：
 
-- `registry.json` 是合法 JSON，`version` 为 1，省略 `baseUrl`，`themes` 与 `plugins` 为数组；
+- `registry.json` 是合法 JSON，`version` 为 2，省略 `baseUrl`，`themes` 与 `plugins` 为数组；
 - 每个条目的 `id` 唯一且合法，`path` 必须等于所在类型的 `<folder>/<id>`；
 - `files` 中的路径安全、无目录穿越，且每个列出的文件都真实存在、为普通文件且不超过 8 MB；
 - `checksums` 与 `files` 的键集合完全一致，每个值都是 64 位小写十六进制，并与实际文件内容的 SHA-256 匹配；
