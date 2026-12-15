@@ -86,6 +86,43 @@ test("rejects string permissions even when both sides match", (t) => {
   assert.match(result.stderr, /permissions must be an array/);
 });
 
+test("counts the name limit in UTF-8 bytes", (t) => {
+  for (const [count, accepted] of [
+    [20, true],
+    [21, false],
+  ]) {
+    const dir = fixture(t);
+    const name = "糖".repeat(count);
+    const manifestPath = path.join(dir, "plugins/remaining-time/plugin.json");
+    const manifest = readJSON(manifestPath);
+    manifest.name = name;
+    writeJSON(manifestPath, manifest);
+    syncChecksum(dir, "plugins/remaining-time/plugin.json");
+    const registryPath = path.join(dir, "registry.json");
+    const registry = readJSON(registryPath);
+    registry.plugins[0].name = name;
+    writeJSON(registryPath, registry);
+    const result = validate(dir);
+    if (accepted) {
+      assert.equal(result.status, 0, result.stderr);
+    } else {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /name is required and at most 60 UTF-8 bytes/);
+    }
+  }
+});
+
+test("rejects files larger than 8 MB", (t) => {
+  const dir = fixture(t);
+  writeFileSync(
+    path.join(dir, "plugins/remaining-time/index.js"),
+    Buffer.alloc(8 * 1024 * 1024 + 1),
+  );
+  const result = validate(dir);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /index\.js is larger than 8 MB/);
+});
+
 test("rejects a checksum mismatch", (t) => {
   const dir = fixture(t);
   const registryPath = path.join(dir, "registry.json");

@@ -74,7 +74,7 @@ README.md
 - `themes` / `plugins`：数组，当前只收录插件，`themes` 保持为空数组。若以后收录主题，`path` 必须是 `themes/<id>`，清单为 `theme.json`。
 - 每个插件条目：
   - `id`：小写字母、数字和连字符，且以字母或数字开头；必须与文件夹名和 `plugin.json` 的 `id` 一致。
-  - `name`、`version`、`author`、`description`：必填，且与 `plugin.json` 保持一致；`version` 为语义化版本（如 `1.0.0`）。
+  - `name`、`version`、`author`、`description`：必填，且与 `plugin.json` 保持一致；`name` 最多 60 个 UTF-8 字节；`version` 为语义化版本（如 `1.0.0`）。
   - `path`：固定为 `plugins/<id>`。
   - `files`：相对于插件目录的文件列表（1–64 个），不能是绝对路径或包含 `.`、`..` 路径段；必须包含 `plugin.json` 和 `main` 指定的 `.js` 文件，并与 `plugin.json` 的 `files` 集合一致。索引只下载这里列出的文件。
   - `checksums`：必填对象，键必须与 `files` 完全一致，值为对应文件内容的 64 位小写十六进制 SHA-256。旧版 Mixyun 会忽略未知字段，仍可正常读取；新版客户端可用它校验下载文件。
@@ -134,7 +134,7 @@ README.md
 
 - `registry.json` 是合法 JSON，`version` 为 1，省略 `baseUrl`，`themes` 与 `plugins` 为数组；
 - 每个条目的 `id` 唯一且合法，`path` 必须等于所在类型的 `<folder>/<id>`；
-- `files` 中的路径安全、无目录穿越，且每个列出的文件都真实存在且为普通文件；
+- `files` 中的路径安全、无目录穿越，且每个列出的文件都真实存在、为普通文件且不超过 8 MB；
 - `checksums` 与 `files` 的键集合完全一致，每个值都是 64 位小写十六进制，并与实际文件内容的 SHA-256 匹配；
 - `plugin.json` 存在且可解析，其 `id`、`name`、`version`、`author`、`description`、`permissions`、`api` 与索引一致；
 - `plugin.json` 的 `main` 是合法的 `.js` 文件并包含在 `files` 中，索引与清单的 `files` 集合一致；

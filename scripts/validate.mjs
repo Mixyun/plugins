@@ -14,6 +14,7 @@ const FILE_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const PERMISSIONS = new Set(["network", "notifications", "storage", "playback"]);
 const MAX_FILES = 64;
+const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const errors = [];
 
 function fail(message) {
@@ -72,8 +73,12 @@ async function checkEntry(kind, entry, folder, seen) {
   if (seen.has(entry.id)) fail(`${where}: duplicate id`);
   seen.add(entry.id);
 
-  if (typeof entry.name !== "string" || !entry.name.trim() || entry.name.length > 60) {
-    fail(`${where}: name is required and at most 60 characters`);
+  if (
+    typeof entry.name !== "string" ||
+    !entry.name.trim() ||
+    Buffer.byteLength(entry.name, "utf8") > 60
+  ) {
+    fail(`${where}: name is required and at most 60 UTF-8 bytes`);
   }
   if (typeof entry.version !== "string" || !VERSION_RE.test(entry.version)) {
     fail(`${where}: version must be a semantic version`);
@@ -121,6 +126,7 @@ async function checkEntry(kind, entry, folder, seen) {
     try {
       const st = await lstat(full);
       if (!st.isFile()) fail(`${where}: ${file} is not a regular file`);
+      else if (st.size > MAX_FILE_SIZE) fail(`${where}: ${file} is larger than 8 MB`);
       else existingFiles.add(file);
     } catch {
       fail(`${where}: listed file ${file} does not exist`);
