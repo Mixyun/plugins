@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+import activate from "../plugins/netease/index.js";
+
+function toBuf(data) {
+  if (typeof data === "string") return Buffer.from(data, "utf8");
+  if (data instanceof Uint8Array) return Buffer.from(data);
+  if (data instanceof ArrayBuffer) return Buffer.from(new Uint8Array(data));
+  throw new TypeError("bad bytes");
+}
+
+function modPow(base, exp, mod) {
+  let result = 1n;
+  base %= mod;
+  while (exp > 0n) {
+    if (exp & 1n) result = (result * base) % mod;
+    base = (base * base) % mod;
+    exp >>= 1n;
+  }
+  return result;
+}
+
+const cryptoAPI = {
+  md5(data) {
+    return crypto.createHash("md5").update(toBuf(data)).digest("hex");
+  },
+  sha256(data) {
+    return crypto.createHash("sha256").update(toBuf(data)).digest("hex");
+  },
+  randomBytes(n) {
+    return new Uint8Array(crypto.randomBytes(n));
+  },
+  aesEncrypt(data, key, iv, options = {}) {
+    const mode = options.mode || "cbc";
+    const cipher = crypto.createCipheriv(`aes-${toBuf(key).length * 8}-${mode}`, toBuf(key), mode === "cbc" ? toBuf(iv) : null);
+    cipher.setAutoPadding(options.padding !== false);
+    return new Uint8Array(Buffer.concat([cipher.update(toBuf(data)), cipher.final()]));
+  },
+  aesDecrypt(data, key, iv, options = {}) {
+    const mode = options.mode || "cbc";
+    const decipher = crypto.createDecipheriv(`aes-${toBuf(key).length * 8}-${mode}`, toBuf(key), mode === "cbc" ? toBuf(iv) : null);
+    decipher.setAutoPadding(options.padding !== false);
+    return new Uint8Array(Buffer.concat([decipher.update(toBuf(data)), decipher.final()]));
+  },
+  modPow(base, exp, mod) {
+    return modPow(BigInt("0x" + base), BigInt("0x" + exp), BigInt("0x" + mod)).toString(16);
+  },
+  rsaEncryptNoPadding(data, modulus, exponent) {
+    const n = BigInt("0x" + modulus);
+    const m = BigInt("0x" + modulus);
+    const e = BigInt("0x" + exponent);
+    const value = BigInt("0x" + (Buffer.from(toBuf(data)).toString("hex") || "0")) % m;
+    const outLen = (m.toString(2).length + 7) >> 3;
+    return new Uint8Array(Buffer.from(modPow(value, e, n).toString(16).padStart(outLen * 2, "0"), "hex"));
+  },
+};
+
+function makeMockAPI() {
+  const store = new Map();
+  const registered = { sources: [], lyrics: [], sidebar: [], pages: [] };
+  const elements = {
+    text: (text, options) => ({ ...options, type: "text", text: String(text) }),
+    heading: (text) => ({ type: "heading", text: String(text) }),
+    button: (label, onClick, options) => ({ ...options, type: "button", label: String(label), onClick }),
+    row: (children, options) => ({ ...options, type: "row", children }),
+    column: (children, options) => ({ ...options, type: "column", children }),
+    canvas: (options) => ({ ...options, type: "canvas" }),
+    image: (url, options) => ({ ...options, type: "image", url: String(url) }),
+    spacer: (size) => ({ type: "spacer", size }),
+    input: (options) => ({ ...options, type: "input" }),
+  };
+  const api = {
+    crypto: cryptoAPI,
+    sources: {
+      register(src) {
+        registered.sources.push(src);
+        return () => {};
+      },
+      async search() {
+        return [];
+      },
+    },
+    lyrics: {
+      registerProvider(p) {
+        registered.lyrics.push(p);
+        return () => {};
+      },
+    },
+    player: { playTracks() {} },
+    storage: {
+      async get(key) {
+        return store.get(key);
+      },
+      async set(key, value) {
+        store.set(key, value);
+      },
+      async delete(key) {
+        store.delete(key);
+      },
+    },
+    ui: {
+      toast() {},
+      ...elements,
+      addSidebarItem(item) {
+        registered.sidebar.push(item);
+        return () => {};
+      },
+      addPage(page) {
+        registered.pages.push(page);
+        return () => {};
+      },
+    },
+  };
+  return { api, registered, store };
+}
+
+const SONG = {
+  id: 186016,
+  name: "晴天",
+  ar: [{ id: 6452, name: "周杰伦" }],
+  al: { id: 18900, name: "叶惠美", picUrl: "https://p1.music.126.net/cover.jpg" },
+  dt: 269000,
+};
+
+function jsonResponse(obj, headers = {}) {
+  return {
+    ok: true,
+    status: 200,
+    headers: {
+      get(name) {
+        const key = String(name).toLowerCase();
+        for (const k of Object.keys(headers)) if (k.toLowerCase() === key) return headers[k];
+        return null;
+      },
+      getSetCookie() {
+        return headers["Set-Cookie"] || [];
+      },
+    },
+    async text() {
+      return JSON.stringify(obj);
+    },
+  };
+}
+
+test("netease plugin searches, resolves, exposes metadata and lyrics", async () => {
+  const origFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.endsWith("/weapi/cloudsearch/get/web")) {
+      return jsonResponse({ code: 200, result: { songs: [SONG] } });
+    }
+    if (u.endsWith("/eapi/song/enhance/player/url/v1")) {
+      return jsonResponse({
+        code: 200,
+        data: [{ id: SONG.id, code: 200, url: "https://m7.music.126.net/audio.flac", type: "flac", level: "hires", br: 999000, expi: 1200 }],
+      });
+    }
+    if (u.endsWith("/weapi/song/lyric/v1")) {
+      return jsonResponse({
+        code: 200,
+        lrc: { lyric: "[00:01.00]故事的小黄花\n[00:05.00]从出生那年就飘着" },
+        tlyric: { lyric: "[00:01.00]The little yellow flower" },
+        yrc: { lyric: "" },
+      });
+    }
+    if (u.endsWith("/weapi/v1/album/18900")) {
+      return jsonResponse({ code: 200, album: { id: 18900, name: "叶惠美", picUrl: "https://p1.music.126.net/cover.jpg", size: 1, artists: [{ id: 6452, name: "周杰伦" }] }, songs: [SONG] });
+    }
+    if (u.endsWith("/weapi/v1/artist/6452")) {
+      return jsonResponse({ code: 200, artist: { id: 6452, name: "周杰伦", picUrl: "https://p1.music.126.net/artist.jpg" }, hotSongs: [SONG] });
+    }
+    if (u.endsWith("/weapi/artist/albums/6452")) {
+      return jsonResponse({ code: 200, hotAlbums: [{ id: 18900, name: "叶惠美", picUrl: "https://p1.music.126.net/cover.jpg", size: 1 }] });
+    }
+    if (u.endsWith("/weapi/v6/playlist/detail")) {
+      return jsonResponse({ code: 200, playlist: { id: 100, name: "歌单", coverImgUrl: "https://p1.music.126.net/pl.jpg", trackCount: 1, trackIds: [{ id: SONG.id }] } });
+    }
+    if (u.endsWith("/weapi/v3/song/detail")) {
+      return jsonResponse({ code: 200, songs: [SONG], privileges: [{ id: SONG.id, pl: 320000 }] });
+    }
+    if (u.endsWith("/weapi/v1/discovery/simiSong")) {
+      return jsonResponse({ code: 200, songs: [SONG] });
+    }
+    if (u.endsWith("/weapi/search/suggest/keyword")) {
+      return jsonResponse({ code: 200, result: { allMatch: [{ keyword: "晴天" }, { keyword: "晴天 周杰伦" }] } });
+    }
+    if (u.endsWith("/weapi/search/suggest/web")) {
+      return jsonResponse({ code: 200, result: { order: ["songs"], songs: [SONG] } });
+    }
+    throw new Error("unexpected fetch " + u + " " + String(init && init.body).slice(0, 80));
+  };
+
+  try {
+    const { api, registered } = makeMockAPI();
+    const cleanup = activate(api);
+    assert.equal(registered.sources.length, 1);
+    assert.equal(registered.lyrics.length, 1);
+    assert.equal(registered.pages.length, 2);
+    const src = registered.sources[0];
+    assert.equal(src.id, "netease");
+    assert.equal(src.selectQuality, true);
+    for (const name of ["album", "artist", "playlist", "radio", "suggestions"]) {
+      assert.equal(typeof src[name], "function", name);
+    }
+
+    const tracks = await src.search("晴天");
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].id, String(SONG.id));
+    assert.equal(tracks[0].title, "晴天");
+    assert.equal(tracks[0].artists[0].name, "周杰伦");
+    assert.equal(tracks[0].album.id, "18900");
+    assert.equal(tracks[0].artwork[0].url, "https://p1.music.126.net/cover.jpg?param=120y120");
+    const firstCall = calls[0];
+    assert.match(firstCall, /^https:\/\/music\.163\.com\/weapi\/cloudsearch\/get\/web$/);
+
+    const audio = await src.resolve({ id: `pl:netease/netease:${SONG.id}`, title: "晴天", durationMs: SONG.dt }, { quality: "best" });
+    assert.equal(audio.url, "https://m7.music.126.net/audio.flac");
+    assert.equal(audio.mimeType, "audio/flac");
+    assert.equal(audio.trackId, `pl:netease/netease:${SONG.id}`);
+
+    const lyrics = await src.lyrics({ id: `pl:netease/netease:${SONG.id}` });
+    assert.equal(lyrics.synced, true);
+    assert.equal(lyrics.source, "网易云音乐");
+    assert.equal(lyrics.lines.length, 2);
+    assert.equal(lyrics.lines[0].timeMs, 1000);
+    assert.equal(lyrics.lines[0].text, "故事的小黄花");
+    assert.equal(lyrics.lines[0].translation, "The little yellow flower");
+
+    const provider = await registered.lyrics[0].query({ id: `pl:netease/netease:${SONG.id}` }, { title: "晴天", artist: "周杰伦" });
+    assert.equal(provider.lines[1].text, "从出生那年就飘着");
+
+    const album = await src.album("18900");
+    assert.equal(album.id, "18900");
+    assert.equal(album.tracks[0].id, String(SONG.id));
+    assert.equal(album.tracks[0].artwork[0].url, "https://p1.music.126.net/cover.jpg?param=120y120");
+
+    const artist = await src.artist("6452");
+    assert.equal(artist.name, "周杰伦");
+    assert.equal(artist.topTracks.length, 1);
+    assert.equal(artist.albums.length, 1);
+
+    const playlist = await src.playlist("100");
+    assert.equal(playlist.title, "歌单");
+    assert.equal(playlist.tracks.length, 1);
+
+    const radio = await src.radio({ id: `pl:netease/netease:${SONG.id}` });
+    assert.equal(radio.length, 1);
+
+    const suggestions = await src.suggestions("晴天");
+    assert.deepEqual(suggestions.searches, ["晴天", "晴天 周杰伦"]);
+    assert.equal(suggestions.tracks.length, 1);
+
+    cleanup();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
