@@ -21,6 +21,48 @@
         "playback"
       ],
       "api": 2
+    },
+    {
+      "id": "kugou",
+      "name": "酷狗音乐",
+      "version": "1.0.0",
+      "author": "Shizuku11451",
+      "description": "接入酷狗音乐公开搜索与免费音频播放。",
+      "path": "plugins/kugou",
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "checksums": {
+        "plugin.json": "4e46a4584fbe820ba541c6353677b934095b841b2b9259241ee4778ab2ab1459",
+        "index.js": "ad3a80a93fa859fcaa23543acee9b7d8b4be5ebf549f8653f679f74c16ea2f7a"
+      },
+      "permissions": [
+        "network",
+        "playback"
+      ],
+      "api": 2
+    },
+    {
+      "id": "qqmusic",
+      "name": "QQ 音乐",
+      "version": "1.0.0",
+      "author": "Shizuku11451",
+      "description": "接入 QQ 音乐公开搜索、音频解析与歌词服务。",
+      "path": "plugins/qqmusic",
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "checksums": {
+        "plugin.json": "694fd751a1df06fb7d44899516f5feee1dd040224b790fa628747c78f6cf5f9a",
+        "index.js": "fd45bbaa765f1ed1eca0e41aaebf3439e9b7c15eef34011741a3f46799c40211"
+      },
+      "permissions": [
+        "network",
+        "playback"
+      ],
+      "api": 2
     }
   ]
 }

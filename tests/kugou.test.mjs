@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import activate from "../plugins/kugou/index.js";
+
+function makeMockAPI() {
+  const registered = { sources: [], sidebar: [], pages: [] };
+  const api = {
+    sources: {
+      register(src) {
+        registered.sources.push(src);
+        return () => {};
+      },
+      async search() {
+        return [];
+      },
+    },
+    player: { playTracks() {} },
+    ui: {
+      addSidebarItem(item) {
+        registered.sidebar.push(item);
+        return () => {};
+      },
+      addPage(page) {
+        registered.pages.push(page);
+        return () => {};
+      },
+      text: (t) => ({ type: "text", text: t }),
+      heading: (t) => ({ type: "heading", text: t }),
+      button: (label, onClick) => ({ type: "button", label, onClick }),
+      row: (children) => ({ type: "row", children }),
+      column: (children) => ({ type: "column", children }),
+      input: (opts) => ({ type: "input", ...opts }),
+      spacer: (size) => ({ type: "spacer", size }),
+    },
+  };
+  return { api, registered };
+}
+
+test("kugou plugin registers source, searches and resolves playback", async () => {
+  const origFetch = globalThis.fetch;
+  const hash = "ABCDEF0123456789ABCDEF0123456789";
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("song_search_v2")) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            status: 1,
+            data: {
+              lists: [
+                {
+                  SongName: "晴天",
+                  SingerName: "周杰伦",
+                  Singers: [{ name: "周杰伦" }],
+                  AlbumName: "叶惠美",
+                  FileHash: hash.toLowerCase(),
+                  Duration: 269,
+                  Image: "http://imge.kugou.com/{size}/cover.jpg",
+                },
+              ],
+            },
+          };
+        },
+      };
+    }
+    if (String(url).includes("getSongInfo.php")) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            status: 1,
+            url: "https://audio.kugou.com/song.mp3?sign=temp",
+            extName: "mp3",
+            timeLength: 269,
+            hash,
+            req_hash: hash,
+            songName: "晴天",
+          };
+        },
+      };
+    }
+    throw new Error(`unexpected url: ${url}`);
+  };
+
+  try {
+    const { api, registered } = makeMockAPI();
+    const cleanup = activate(api);
+    assert.equal(registered.sources.length, 1);
+    const src = registered.sources[0];
+    assert.equal(src.id, "kugou");
+    assert.equal(registered.sidebar[0].label, "酷狗音乐");
+
+    const tracks = await src.search("晴天");
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].id, hash);
+    assert.equal(tracks[0].durationMs, 269000);
+    assert.equal(tracks[0].artwork[0].url, "https://imge.kugou.com/480/cover.jpg");
+
+    const audio = await src.resolve({ id: `pl:kugou/kugou:${hash}`, title: "晴天" });
+    assert.equal(audio.url, "https://audio.kugou.com/song.mp3?sign=temp");
+    assert.equal(audio.mimeType, "audio/mpeg");
+    assert.equal(audio.headers.Referer, "https://www.kugou.com/");
+
+    cleanup();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
