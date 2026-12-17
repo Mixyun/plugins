@@ -1,0 +1,11 @@
+{
+  "id": "qqmusic",
+  "name": "QQ 音乐",
+  "version": "1.0.0",
+  "author": "Shizuku11451",
+  "description": "接入 QQ 音乐公开搜索、音频解析与歌词服务。",
+  "main": "index.js",
+  "api": 2,
+  "permissions": ["network", "playback"],
+  "files": ["plugin.json", "index.js"]
+}
