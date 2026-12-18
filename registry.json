@@ -88,7 +88,7 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "author": "Shizuku11451",
       "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。",
       "path": "plugins/netease",
@@ -97,8 +97,8 @@
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "98bc04cb8812a7d5b34fb691fa49a360c4a4abbc8ad1ad701b19c3f6f0c5a7ad",
-        "index.js": "6214a7402c09878cac4618c993c836fcd1ddcb5a7a32da6fe54f50b2ceb20368"
+        "plugin.json": "9fffc5d2bbefb6c93be086467e99fc7e4a5cc9fc6718136136dfe14da4c2eb42",
+        "index.js": "4aa4b31a94d504b8c66096c0e000abd15845598b0fd83ca28e896df26576146a"
       },
       "permissions": [
         "network",

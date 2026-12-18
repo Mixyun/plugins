@@ -1,5 +1,6 @@
 const ORIGIN = "https://music.163.com";
 const EAPI_ORIGIN = "https://interface.music.163.com";
+const DESKTOP_LOGIN_ORIGIN = "https://interfacepc.music.163.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const PRESET_KEY = "0CoJUm6Qyw8W8jud";
 const WEAPI_IV = "0102030405060708";
@@ -117,15 +118,15 @@ async function postWeapi(path, params, options = {}) {
   return { json, res };
 }
 
-async function postEapi(path, params) {
+async function postEapi(path, params, options = {}) {
   let header = JSON.stringify({ os: "pc", appver: "3.0.18.203152", osver: "10.13.4", deviceId });
   const bodyObj = { ...(params || {}), header };
   const body = JSON.stringify(bodyObj);
   const form = eapiForm("/api" + path, body);
-  const sess = await session();
+  const sess = options.noSession ? "" : await session();
   let cookie = EAPI_COOKIE + "; deviceId=" + deviceId;
   if (sess) cookie += "; " + COOKIE_NAME + "=" + sess;
-  const res = await fetch(EAPI_ORIGIN + "/eapi" + path, {
+  const res = await fetch((options.origin || EAPI_ORIGIN) + "/eapi" + path, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -158,8 +159,8 @@ async function callWeapi(path, params) {
   return checkCode(json, path);
 }
 
-async function callEapi(path, params) {
-  const { json } = await postEapi(path, params);
+async function callEapi(path, params, options) {
+  const { json } = await postEapi(path, params, options);
   return checkCode(json, path);
 }
 
@@ -702,14 +703,18 @@ async function resolveTrack(track, options) {
   };
 }
 
+// The QR URL is shared with Web. The PC endpoint and type identify desktop sign-in.
+const QR_OPTIONS = { origin: DESKTOP_LOGIN_ORIGIN, noSession: true };
+const DESKTOP_QR_TYPE = 3;
+
 async function qrKey() {
-  const r = await callWeapi("/login/qrcode/unikey", { type: 1 });
+  const r = await callEapi("/login/qrcode/unikey", { type: DESKTOP_QR_TYPE }, QR_OPTIONS);
   if (!r.unikey) throw new Error("网易云音乐未返回二维码 key");
   return String(r.unikey);
 }
 
 async function qrCheck(key) {
-  const { json, res } = await postWeapi("/login/qrcode/client/login", { key, type: 1 }, { noSession: true });
+  const { json, res } = await postEapi("/login/qrcode/client/login", { key, type: DESKTOP_QR_TYPE }, QR_OPTIONS);
   let musicU = "";
   try {
     for (const c of res.headers.getSetCookie()) {
