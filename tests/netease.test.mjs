@@ -198,7 +198,8 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
     const cleanup = activate(api);
     assert.equal(registered.sources.length, 1);
     assert.equal(registered.lyrics.length, 1);
-    assert.equal(registered.pages.length, 2);
+    assert.equal(registered.pages.length, 0);
+    assert.equal(registered.sidebar.length, 0);
     const src = registered.sources[0];
     assert.equal(src.id, "netease");
     assert.equal(src.selectQuality, true);
@@ -253,6 +254,69 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
     assert.deepEqual(suggestions.searches, ["晴天", "晴天 周杰伦"]);
     assert.equal(suggestions.tracks.length, 1);
 
+    cleanup();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("netease native slots handle QR login, personal collections and roam", async () => {
+  const origFetch = globalThis.fetch;
+  const { api, registered, store } = makeMockAPI();
+  const owned = { id: 100, name: "我的喜欢", trackCount: 1, creator: { userId: 7, nickname: "歌迷" } };
+  const saved = { id: 101, name: "收藏歌单", subscribed: true, creator: { userId: 8, nickname: "朋友" } };
+  const pollCodes = [801, 802, 803, 800];
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(url).pathname;
+    switch (path) {
+      case "/weapi/login/qrcode/unikey":
+        return jsonResponse({ code: 200, unikey: "key+test" });
+      case "/weapi/login/qrcode/client/login": {
+        const code = pollCodes.shift();
+        assert.doesNotMatch(init.headers.Cookie, /MUSIC_U=/);
+        return jsonResponse({ code }, code === 803 ? { "Set-Cookie": ["MUSIC_U=mock-session; Path=/"] } : {});
+      }
+      case "/weapi/w/nuser/account/get":
+        assert.match(init.headers.Cookie, /MUSIC_U=mock-session/);
+        return jsonResponse({ code: 200, profile: { userId: 7, nickname: "歌迷", vipType: 1, avatarUrl: "http://p1.music.126.net/avatar.jpg" } });
+      case "/weapi/user/playlist":
+        return jsonResponse({ code: 200, playlist: [saved, owned] });
+      case "/weapi/playlist/list":
+        return jsonResponse({ code: 200, playlists: [owned] });
+      case "/weapi/v6/playlist/detail":
+        return jsonResponse({ code: 200, playlist: { ...owned, trackIds: [{ id: SONG.id }] } });
+      case "/weapi/v3/song/detail":
+        return jsonResponse({ code: 200, songs: [SONG], privileges: [{ id: SONG.id, pl: 320000 }] });
+      default:
+        throw new Error("unexpected fetch " + path);
+    }
+  };
+  try {
+    const cleanup = activate(api);
+    const { auth, library, roamTags, roam } = registered.sources[0];
+    assert.deepEqual(await auth.status(), { signedIn: false });
+    assert.deepEqual(await library.playlists(), []);
+    assert.deepEqual(await roam("liked"), []);
+    const { key, url } = await auth.qr.start();
+    assert.equal(key, "key+test");
+    assert.equal(new URL(url).searchParams.get("codekey"), key);
+    for (const status of ["waiting", "confirm", "signedIn"]) {
+      assert.deepEqual(await auth.qr.poll(key), { status });
+    }
+    assert.equal(store.get("musicU"), "mock-session");
+    assert.deepEqual(await auth.status(), {
+      signedIn: true, id: "7", name: "歌迷", avatar: "https://p1.music.126.net/avatar.jpg", benefit: "VIP",
+    });
+    const lists = await library.playlists();
+    assert.deepEqual(lists.map(({ id, saved, mine }) => [id, saved, mine]), [["101", true, false], ["100", false, true]]);
+    assert.equal((await library.liked())[0].id, String(SONG.id));
+    assert.equal((await roam("liked"))[0].id, String(SONG.id));
+    assert.ok((await roamTags()).includes("摇滚"));
+    assert.equal((await roam("摇滚"))[0].id, String(SONG.id));
+    assert.deepEqual(await auth.qr.poll(key), { status: "expired" });
+    await auth.signOut();
+    assert.equal(store.has("musicU"), false);
+    assert.deepEqual(await auth.status(), { signedIn: false });
     cleanup();
   } finally {
     globalThis.fetch = origFetch;

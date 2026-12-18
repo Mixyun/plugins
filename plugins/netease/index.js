@@ -14,8 +14,6 @@ const ROAM_TAGS = [
   ["华语", "欧美", "日语", "韩语", "粤语"],
   ["流行", "摇滚", "民谣", "电子", "说唱", "R&B/Soul", "爵士", "古典", "轻音乐", "古风", "金属", "后摇"],
 ];
-const SIDEBAR_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 15V7l6-1v8"/><circle cx="7.5" cy="15" r="1.5"/><circle cx="13.5" cy="14" r="1.5"/></svg>';
 
 let api = null;
 let deviceId = "";
@@ -60,13 +58,13 @@ async function session() {
 }
 
 async function signIn(musicU) {
-  sessionCache = String(musicU || "");
-  await api.storage.set("musicU", sessionCache);
+  await api.storage.set("musicU", musicU);
+  sessionCache = musicU;
 }
 
 async function signOut() {
-  sessionCache = "";
   await api.storage.delete("musicU");
+  sessionCache = "";
 }
 
 function aesCBC(text, key) {
@@ -397,10 +395,54 @@ function nativeID(track) {
 }
 
 async function account() {
-  if (!(await session())) throw new Error("尚未登录网易云音乐");
-  const r = await callWeapi("/w/nuser/account/get", {});
-  if (!r.profile) throw new Error("网易云音乐登录状态已过期");
-  return { id: String(r.profile.userId), name: String(r.profile.nickname || ""), vip: Number(r.profile.vipType) > 0 };
+  if (!(await session())) return { signedIn: false };
+  const { json } = await postWeapi("/w/nuser/account/get", {});
+  if (Number(json.code) === 301 || (Number(json.code) === 200 && !json.profile)) {
+    return { signedIn: false };
+  }
+  const { profile } = checkCode(json, "/w/nuser/account/get");
+  return {
+    signedIn: true,
+    id: String(profile.userId),
+    name: String(profile.nickname || ""),
+    avatar: String(profile.avatarUrl || "").replace(/^http:/, "https:"),
+    benefit: Number(profile.vipType) > 0 ? "VIP" : "",
+  };
+}
+
+async function userPlaylists(userId) {
+  const lists = [];
+  const limit = 100;
+  for (let offset = 0; offset < 1000; offset += limit) {
+    const result = await callWeapi("/user/playlist", { uid: userId, limit, offset, includeVideo: true });
+    const page = result.playlist || [];
+    lists.push(...page);
+    if (!result.more || page.length === 0) break;
+  }
+  return lists;
+}
+
+async function personalPlaylists() {
+  const me = await account();
+  if (!me.signedIn) return [];
+  const lists = await userPlaylists(me.id);
+  return lists.filter((p) => p && p.id).map((p) => toPlaylist(p, me.id));
+}
+
+async function likedIDs() {
+  const me = await account();
+  if (!me.signedIn) return [];
+  const lists = await callWeapi("/user/playlist", { uid: me.id, limit: 100, offset: 0, includeVideo: true });
+  // NetEase lists its built-in liked playlist first among playlists the account owns.
+  const liked = (lists.playlist || []).find((p) => p.creator && String(p.creator.userId) === me.id);
+  if (!liked) return [];
+  const detail = await callWeapi("/v6/playlist/detail", { id: liked.id, n: 0, s: 0 });
+  return ((detail.playlist && detail.playlist.trackIds) || []).map((t) => t.id);
+}
+
+async function likedSongs() {
+  const ids = await likedIDs();
+  return songDetails(ids.slice(0, 5000));
 }
 
 async function roamTags() {
@@ -419,23 +461,19 @@ function shuffle(list) {
 
 async function roam(tag) {
   if (tag === "liked") {
-    const me = await account();
-    const lists = await callWeapi("/user/playlist", { uid: me.id, limit: 1000, offset: 0, includeVideo: true });
-    const mine = (lists.playlist || []).find((p) => p.creator && String(p.creator.userId) === me.id);
-    if (!mine) return [];
-    const r = await callWeapi("/v6/playlist/detail", { id: mine.id, n: 0, s: 0 });
-    const ids = ((r.playlist && r.playlist.trackIds) || []).map((t) => t.id);
-    if (!ids.length) return [];
-    shuffle(ids);
-    return await songDetails(ids.slice(0, 100));
+    const ids = await likedIDs();
+    return songDetails(shuffle(ids).slice(0, 100), true);
   }
   const list = await callWeapi("/playlist/list", { cat: tag, order: "hot", limit: 50, offset: 0, total: true });
   const picked = shuffle((list.playlists || []).slice()).slice(0, 3);
   const seen = new Set();
   const ids = [];
-  for (const p of picked) {
-    const r = await callWeapi("/v6/playlist/detail", { id: p.id, n: 0, s: 0 });
-    for (const t of (r.playlist && r.playlist.trackIds) || []) {
+  const pages = await Promise.allSettled(picked.map((p) => callWeapi("/v6/playlist/detail", { id: p.id, n: 0, s: 0 })));
+  if (pages.length && pages.every((page) => page.status === "rejected")) throw pages[0].reason;
+  for (const page of pages) {
+    if (page.status !== "fulfilled") continue;
+    const playlist = page.value.playlist;
+    for (const t of (playlist && playlist.trackIds) || []) {
       if (!seen.has(t.id)) {
         seen.add(t.id);
         ids.push(t.id);
@@ -664,484 +702,23 @@ async function qrCheck(key) {
   return { code: Number(json.code), musicU };
 }
 
-// --- QR code encoder (ISO/IEC 18004, byte mode, EC level L, versions 1..6) ---
-function rsECC(data, eccLen) {
-  const gfMul = (a, b) => {
-    let p = 0;
-    for (let i = 0; i < 8; i++) {
-      if (b & 1) p ^= a;
-      const hi = a & 0x80;
-      a = (a << 1) & 0xff;
-      if (hi) a ^= 0x1d;
-      b >>= 1;
-    }
-    return p;
-  };
-  let gen = [1];
-  let alpha = 1;
-  for (let i = 0; i < eccLen; i++) {
-    const next = new Array(gen.length + 1).fill(0);
-    for (let j = 0; j < gen.length; j++) {
-      next[j] ^= gen[j];
-      next[j + 1] ^= gfMul(gen[j], alpha);
-    }
-    gen = next;
-    alpha = gfMul(alpha, 2);
-  }
-  const rem = data.slice().concat(new Array(eccLen).fill(0));
-  for (let i = 0; i < data.length; i++) {
-    const coef = rem[i];
-    if (!coef) continue;
-    for (let j = 0; j < gen.length; j++) rem[i + j] ^= gfMul(gen[j], coef);
-  }
-  return rem.slice(data.length);
-}
-
-function qrMaskBit(mask, r, c) {
-  switch (mask) {
-    case 0: return (r + c) % 2 === 0;
-    case 1: return r % 2 === 0;
-    case 2: return c % 3 === 0;
-    case 3: return (r + c) % 3 === 0;
-    case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
-    case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
-    case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
-    case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
-  }
-  return false;
-}
-
-function applyFormat(g, mask) {
-  const data = (0b01 << 3) | mask;
-  let rem = data << 10;
-  for (let i = 14; i >= 10; i--) if ((rem >> i) & 1) rem ^= 0b10100110111 << (i - 10);
-  const fmt = ((data << 10) | rem) ^ 0b101010000010010;
-  const n = g.length;
-  const bit = (i) => ((fmt >> i) & 1) === 1;
-  for (let i = 0; i <= 5; i++) g[8][i] = bit(14 - i);
-  g[8][7] = bit(8);
-  g[8][8] = bit(7);
-  g[7][8] = bit(6);
-  for (let i = 0; i <= 5; i++) g[5 - i][8] = bit(5 - i);
-  for (let i = 0; i <= 6; i++) g[n - 1 - i][8] = bit(14 - i);
-  for (let i = 0; i <= 7; i++) g[8][n - 8 + i] = bit(7 - i);
-}
-
-function qrPenalty(g) {
-  const n = g.length;
-  let score = 0;
-  const countRuns = (get) => {
-    let run = 0;
-    let prev = false;
-    for (let i = 0; i < n; i++) {
-      const v = get(i);
-      if (i === 0 || v !== prev) {
-        if (run >= 5) score += 3 + (run - 5);
-        run = 1;
-        prev = v;
-      } else run++;
-    }
-    if (run >= 5) score += 3 + (run - 5);
-  };
-  for (let r = 0; r < n; r++) countRuns((c) => g[r][c]);
-  for (let c = 0; c < n; c++) countRuns((r) => g[r][c]);
-  for (let r = 0; r < n - 1; r++) {
-    for (let c = 0; c < n - 1; c++) {
-      const v = g[r][c];
-      if (g[r][c + 1] === v && g[r + 1][c] === v && g[r + 1][c + 1] === v) score += 3;
-    }
-  }
-  return score;
-}
-
-function qrMatrix(text) {
-  const data = Array.from(String(text), (ch) => ch.charCodeAt(0) & 0xff);
-  const specs = [
-    { ver: 1, size: 21, dataBytes: 19, eccBytes: 7, blocks: 1, align: [] },
-    { ver: 2, size: 25, dataBytes: 34, eccBytes: 10, blocks: 1, align: [6, 18] },
-    { ver: 3, size: 29, dataBytes: 55, eccBytes: 15, blocks: 1, align: [6, 22] },
-    { ver: 4, size: 33, dataBytes: 80, eccBytes: 20, blocks: 1, align: [6, 26] },
-    { ver: 5, size: 37, dataBytes: 108, eccBytes: 26, blocks: 1, align: [6, 30] },
-    { ver: 6, size: 41, dataBytes: 136, eccBytes: 18, blocks: 2, align: [6, 34] },
-  ];
-  const sp = specs.find((s) => 12 + 8 * data.length <= s.dataBytes * 8);
-  if (!sp) throw new Error("二维码内容过长");
-  const bits = [];
-  const push = (v, n) => {
-    for (let i = n - 1; i >= 0; i--) bits.push(((v >> i) & 1) === 1);
-  };
-  push(0b0100, 4);
-  push(data.length, 8);
-  for (const b of data) push(b, 8);
-  for (let i = 0; i < 4 && bits.length < sp.dataBytes * 8; i++) bits.push(false);
-  while (bits.length % 8 !== 0) bits.push(false);
-  const codewords = new Array(sp.dataBytes).fill(0);
-  for (let i = 0; i < bits.length / 8; i++) {
-    let b = 0;
-    for (let j = 0; j < 8; j++) if (bits[i * 8 + j]) b |= 1 << (7 - j);
-    codewords[i] = b;
-  }
-  for (let i = bits.length / 8, pad = 0; i < sp.dataBytes; i++, pad++) codewords[i] = pad % 2 === 0 ? 0xec : 0x11;
-  const blockSize = sp.dataBytes / sp.blocks;
-  const dataBlocks = [];
-  const eccBlocks = [];
-  for (let b = 0; b < sp.blocks; b++) {
-    const block = codewords.slice(b * blockSize, (b + 1) * blockSize);
-    dataBlocks.push(block);
-    eccBlocks.push(rsECC(block, sp.eccBytes));
-  }
-  const stream = [];
-  for (let i = 0; i < blockSize; i++) for (let b = 0; b < sp.blocks; b++) stream.push(dataBlocks[b][i]);
-  for (let i = 0; i < sp.eccBytes; i++) for (let b = 0; b < sp.blocks; b++) stream.push(eccBlocks[b][i]);
-  const n = sp.size;
-  const grid = Array.from({ length: n }, () => new Array(n).fill(false));
-  const fixed = Array.from({ length: n }, () => new Array(n).fill(false));
-  const setFixed = (r, c, v) => {
-    if (r < 0 || r >= n || c < 0 || c >= n) return;
-    grid[r][c] = v;
-    fixed[r][c] = true;
-  };
-  const finder = (r0, c0) => {
-    for (let dr = -1; dr <= 7; dr++) {
-      for (let dc = -1; dc <= 7; dc++) {
-        const inBox = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
-        const dark = inBox && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
-        setFixed(r0 + dr, c0 + dc, dark);
-      }
-    }
-  };
-  finder(0, 0);
-  finder(0, n - 7);
-  finder(n - 7, 0);
-  for (let i = 8; i < n - 8; i++) {
-    setFixed(6, i, i % 2 === 0);
-    setFixed(i, 6, i % 2 === 0);
-  }
-  for (const r0 of sp.align) {
-    for (const c0 of sp.align) {
-      if (fixed[r0][c0]) continue;
-      for (let dr = -2; dr <= 2; dr++) {
-        for (let dc = -2; dc <= 2; dc++) {
-          const dark = dr === -2 || dr === 2 || dc === -2 || dc === 2 || (dr === 0 && dc === 0);
-          setFixed(r0 + dr, c0 + dc, dark);
-        }
-      }
-    }
-  }
-  setFixed(4 * sp.ver + 9, 8, true);
-  for (let i = 0; i < 9; i++) {
-    if (i !== 6) {
-      fixed[8][i] = true;
-      fixed[i][8] = true;
-    }
-  }
-  for (let i = 0; i < 8; i++) {
-    fixed[8][n - 1 - i] = true;
-    fixed[n - 1 - i][8] = true;
-  }
-  let bitIdx = 0;
-  const totalBits = stream.length * 8;
-  let up = true;
-  for (let col = n - 1; col > 0; col -= 2) {
-    if (col === 6) col--;
-    for (let step = 0; step < n; step++) {
-      const r = up ? n - 1 - step : step;
-      for (let dc = 0; dc < 2; dc++) {
-        const c = col - dc;
-        if (fixed[r][c]) continue;
-        let v = false;
-        if (bitIdx < totalBits) {
-          v = ((stream[Math.floor(bitIdx / 8)] >> (7 - (bitIdx % 8))) & 1) === 1;
-          bitIdx++;
-        }
-        grid[r][c] = v;
-      }
-    }
-    up = !up;
-  }
-  let bestScore = Infinity;
-  let best = null;
-  for (let mask = 0; mask < 8; mask++) {
-    const cand = Array.from({ length: n }, (_, r) =>
-      Array.from({ length: n }, (_, c) => (!fixed[r][c] && qrMaskBit(mask, r, c) ? !grid[r][c] : grid[r][c])));
-    applyFormat(cand, mask);
-    const sc = qrPenalty(cand);
-    if (sc < bestScore) {
-      bestScore = sc;
-      best = cand;
-    }
-  }
-  return best;
-}
-
-async function startLoginLoop(draw, disposedRef) {
+async function startQR() {
   const key = await qrKey();
-  const url = ORIGIN + "/login?codekey=" + encodeURIComponent(key);
-  const matrix = qrMatrix(url);
-  let status = "请使用网易云音乐 App 扫码登录";
-  let failed = false;
-  draw({ matrix, status, failed });
-  while (!disposedRef.disposed) {
-    await new Promise((r) => setTimeout(r, 2000));
-    if (disposedRef.disposed) return;
-    let res;
-    try {
-      res = await qrCheck(key);
-    } catch (err) {
-      status = "检查登录状态失败：" + String((err && err.message) || err);
-      draw({ matrix, status, failed: true });
-      continue;
-    }
-    if (res.code === 803) {
-      if (!res.musicU) {
-        status = "网易云音乐未返回登录会话";
-        draw({ matrix, status, failed: true });
-        return;
-      }
-      await signIn(res.musicU);
-      status = "登录成功";
-      draw({ matrix, status, failed: false, done: true });
-      api.ui.toast("已登录网易云音乐", { tone: "success" });
-      return;
-    }
-    if (res.code === 802) status = "已扫码，请在手机上确认登录";
-    else if (res.code === 800) {
-      status = "二维码已过期，请重新生成";
-      draw({ matrix, status, failed: true });
-      return;
-    } else status = "请使用网易云音乐 App 扫码登录";
-    draw({ matrix, status, failed: false });
+  return { key, url: ORIGIN + "/login?codekey=" + encodeURIComponent(key) };
+}
+
+async function pollQR(key) {
+  const result = await qrCheck(key);
+  switch (result.code) {
+    case 800: return { status: "expired" };
+    case 801: return { status: "waiting" };
+    case 802: return { status: "confirm" };
+    case 803:
+      if (!result.musicU) throw new Error("网易云音乐未返回登录会话");
+      await signIn(result.musicU);
+      return { status: "signedIn" };
+    default: throw new Error("网易云音乐扫码登录返回了未知状态 (" + result.code + ")");
   }
-}
-
-function installSearchPage() {
-  return api.ui.addPage({
-    name: "search",
-    title: "网易云音乐",
-    render(view) {
-      const { text, heading, button, row, column, input, spacer } = api.ui;
-      let query = "";
-      let loading = false;
-      let errorMsg = "";
-      let results = [];
-      let loginOpen = false;
-      let loginInfo = null;
-      let loginAbort = { disposed: false };
-      let disposed = false;
-      let signedInText = "正在读取登录状态...";
-
-      const refreshSession = async () => {
-        const me = await session();
-        if (!me) signedInText = "未登录（搜索和部分歌曲可匿名使用，扫码登录可解锁收藏与更高音质）";
-        else {
-          try {
-            const a = await account();
-            signedInText = "已登录：" + a.name + (a.vip ? "（VIP）" : "");
-          } catch {
-            signedInText = "登录状态已过期，请重新扫码";
-          }
-        }
-        draw();
-      };
-
-      const draw = () => {
-        if (disposed) return;
-        const nodes = [
-          heading("网易云音乐"),
-          text(signedInText, { tone: "muted" }),
-          spacer(6),
-          row(
-            [
-              button(loginOpen ? "收起扫码" : "扫码登录", () => {
-                loginOpen = !loginOpen;
-                if (!loginOpen && loginAbort) loginAbort.disposed = true;
-                if (loginOpen) {
-                  loginInfo = null;
-                  loginAbort = { disposed: false };
-                  const abort = loginAbort;
-                  startLoginLoop(
-                    (info) => {
-                      if (aborted(abort)) return;
-                      loginInfo = info;
-                      if (info.done) refreshSession();
-                      else draw();
-                    },
-                    abort,
-                  ).catch((err) => {
-                    if (aborted(abort)) return;
-                    loginInfo = { status: "获取二维码失败：" + String((err && err.message) || err), failed: true };
-                    draw();
-                  });
-                }
-                draw();
-              }),
-              button("退出登录", async () => {
-                await signOut();
-                loginOpen = false;
-                if (loginAbort) loginAbort.disposed = true;
-                api.ui.toast("已退出网易云音乐");
-                refreshSession();
-              }),
-              button("刷新状态", refreshSession),
-            ],
-            { gap: 8 },
-          ),
-          spacer(8),
-        ];
-        if (loginOpen && loginInfo) {
-          if (loginInfo.matrix) {
-            const matrix = loginInfo.matrix;
-            nodes.push(
-              column(
-                [
-                  api.ui.canvas({
-                    width: 240,
-                    height: 240,
-                    draw(ctx, w, h) {
-                      const n = matrix.length;
-                      const quiet = 4;
-                      const mod = w / (n + quiet * 2);
-                      ctx.fillStyle = "#ffffff";
-                      ctx.fillRect(0, 0, w, h);
-                      ctx.fillStyle = "#000000";
-                      for (let r = 0; r < n; r++) {
-                        for (let c = 0; c < n; c++) {
-                          if (matrix[r][c]) ctx.fillRect((c + quiet) * mod, (r + quiet) * mod, Math.ceil(mod), Math.ceil(mod));
-                        }
-                      }
-                    },
-                  }),
-                ],
-                { gap: 4 },
-              ),
-            );
-          }
-          nodes.push(text(loginInfo.status || "", { tone: loginInfo.failed ? "danger" : "muted" }));
-          nodes.push(spacer(8));
-        }
-        nodes.push(
-          input({
-            placeholder: "搜索网易云音乐歌曲、歌手、专辑...",
-            value: query,
-            onSubmit: async (q) => {
-              query = String(q || "").trim();
-              if (!query) return;
-              loading = true;
-              errorMsg = "";
-              draw();
-              try {
-                const found = await api.sources.search("netease", query);
-                results = found || [];
-              } catch (err) {
-                results = [];
-                errorMsg = (err && err.message) || String(err);
-              } finally {
-                loading = false;
-                draw();
-              }
-            },
-          }),
-          spacer(10),
-        );
-        if (loading) nodes.push(text("正在搜索网易云音乐...", { tone: "muted" }));
-        else if (errorMsg) nodes.push(text(errorMsg, { tone: "danger" }));
-        else if (results.length) {
-          nodes.push(heading("搜索结果（" + results.length + "）"));
-          nodes.push(
-            column(
-              results.map((t, idx) => {
-                const artist = (t.artists || []).map((a) => a.name).join(" / ") || "未知歌手";
-                const dur = formatDuration(t.durationMs);
-                return row(
-                  [
-                    button("播放", () => api.player.playTracks(results, idx), { primary: idx === 0 }),
-                    text(t.title + " — " + artist + " (" + dur + ")"),
-                  ],
-                  { gap: 10 },
-                );
-              }),
-              { gap: 6 },
-            ),
-          );
-        } else if (query) {
-          nodes.push(text("未找到匹配的歌曲。", { tone: "muted" }));
-        } else {
-          nodes.push(text("输入关键词并按回车搜索网易云音乐。", { tone: "muted" }));
-        }
-        view.set(...nodes);
-      };
-
-      refreshSession();
-      draw();
-      return () => {
-        disposed = true;
-        if (loginAbort) loginAbort.disposed = true;
-      };
-    },
-  });
-}
-
-function aborted(state) {
-  return Boolean(state && state.disposed);
-}
-
-function formatDuration(ms) {
-  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return m + ":" + String(s).padStart(2, "0");
-}
-
-function installRoamPage() {
-  return api.ui.addPage({
-    name: "roam",
-    title: "网易云漫游",
-    render(view) {
-      const { text, heading, button, row, column, spacer } = api.ui;
-      let loading = false;
-      let errorMsg = "";
-      let lastTracks = [];
-      let disposed = false;
-      const draw = () => {
-        if (disposed) return;
-        const nodes = [heading("网易云漫游"), text("选择分类，播放一组随机推荐歌曲。", { tone: "muted" }), spacer(8)];
-        const play = async (tag) => {
-          loading = true;
-          errorMsg = "";
-          draw();
-          try {
-            const tracks = await roam(tag);
-            lastTracks = tracks || [];
-            if (lastTracks.length === 0) errorMsg = "这个分类暂时没有可播放的歌曲";
-            else api.player.playTracks(lastTracks, 0);
-          } catch (err) {
-            errorMsg = (err && err.message) || String(err);
-          } finally {
-            loading = false;
-            draw();
-          }
-        };
-        nodes.push(row([button("我喜欢的漫游", () => play("liked"))], { gap: 8 }));
-        for (const group of ROAM_TAGS) {
-          nodes.push(
-            row(
-              group.map((tag) => button(tag, () => play(tag))),
-              { gap: 6 },
-            ),
-          );
-        }
-        nodes.push(spacer(8));
-        if (loading) nodes.push(text("正在准备漫游...", { tone: "muted" }));
-        if (errorMsg) nodes.push(text(errorMsg, { tone: "danger" }));
-        if (lastTracks.length) nodes.push(text("已载入 " + lastTracks.length + " 首歌曲", { tone: "muted" }));
-        view.set(...nodes);
-      };
-      draw();
-      return () => {
-        disposed = true;
-      };
-    },
-  });
 }
 
 export default function activate(pluginAPI) {
@@ -1165,6 +742,10 @@ export default function activate(pluginAPI) {
       return similar(nativeID(track));
     },
     suggestions,
+    auth: { status: account, signOut, qr: { start: startQR, poll: pollQR } },
+    library: { playlists: personalPlaylists, liked: likedSongs },
+    roamTags,
+    roam,
   });
   const offLyricsProvider = api.lyrics.registerProvider({
     id: "netease",
@@ -1184,25 +765,7 @@ export default function activate(pluginAPI) {
       return fetchLyrics(nativeID(tracks[0]));
     },
   });
-  const offSidebar = api.ui.addSidebarItem({
-    id: "netease-search",
-    label: "网易云音乐",
-    page: "search",
-    icon: SIDEBAR_ICON,
-  });
-  const offRoamSidebar = api.ui.addSidebarItem({
-    id: "netease-roam",
-    label: "网易云漫游",
-    page: "roam",
-    icon: SIDEBAR_ICON,
-  });
-  const offSearchPage = installSearchPage();
-  const offRoamPage = installRoamPage();
   return () => {
-    offSearchPage();
-    offRoamPage();
-    offSidebar();
-    offRoamSidebar();
     offSource();
     offLyricsProvider();
   };

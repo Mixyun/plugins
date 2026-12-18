@@ -87,10 +87,11 @@ test("kugou plugin registers source, searches and resolves playback", async () =
   try {
     const { api, registered } = makeMockAPI();
     const cleanup = activate(api);
+    assert.equal(registered.pages.length, 0);
+    assert.equal(registered.sidebar.length, 0);
     assert.equal(registered.sources.length, 1);
     const src = registered.sources[0];
     assert.equal(src.id, "kugou");
-    assert.equal(registered.sidebar[0].label, "酷狗音乐");
 
     const tracks = await src.search("晴天");
     assert.equal(tracks.length, 1);

@@ -106,6 +106,8 @@ test("bilibili plugin searches videos and resolves DASH audio with Referer", asy
   try {
     const { api, registered } = makeMockAPI();
     const cleanup = activate(api);
+    assert.equal(registered.pages.length, 0);
+    assert.equal(registered.sidebar.length, 0);
     assert.equal(registered.sources.length, 1);
     const src = registered.sources[0];
 
