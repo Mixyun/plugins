@@ -429,6 +429,28 @@ async function personalPlaylists() {
   return lists.filter((p) => p && p.id).map((p) => toPlaylist(p, me.id));
 }
 
+async function home() {
+  const signedIn = Boolean(await session());
+  const shelves = [];
+  if (signedIn) {
+    shelves.push(
+      callWeapi("/v3/discovery/recommend/songs", {}).then((r) => ({
+        key: "daily", title: "每日推荐", tracks: toTracks(r.data?.dailySongs),
+      })),
+      callWeapi("/v1/discovery/recommend/resource", {}).then((r) => ({
+        key: "recommend", title: "推荐歌单", playlists: (r.recommend || []).filter((p) => p?.id).map((p) => toPlaylist(p)),
+      })),
+    );
+  }
+  shelves.push(callWeapi("/toplist", {}).then((r) => ({
+    key: "charts", title: "排行榜", playlists: (r.list || []).filter((p) => p?.id).map((p) => toPlaylist(p)),
+  })));
+  const results = await Promise.allSettled(shelves);
+  const available = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (available.length === 0) throw results[0].reason;
+  return available;
+}
+
 async function likedIDs() {
   const me = await account();
   if (!me.signedIn) return [];
@@ -744,6 +766,7 @@ export default function activate(pluginAPI) {
     suggestions,
     auth: { status: account, signOut, qr: { start: startQR, poll: pollQR } },
     library: { playlists: personalPlaylists, liked: likedSongs },
+    home,
     roamTags,
     roam,
   });

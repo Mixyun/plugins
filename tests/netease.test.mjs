@@ -283,6 +283,14 @@ test("netease native slots handle QR login, personal collections and roam", asyn
         return jsonResponse({ code: 200, playlist: [saved, owned] });
       case "/weapi/playlist/list":
         return jsonResponse({ code: 200, playlists: [owned] });
+      case "/weapi/toplist":
+        return jsonResponse({ code: 200, list: [owned] });
+      case "/weapi/v3/discovery/recommend/songs":
+        assert.match(init.headers.Cookie, /MUSIC_U=mock-session/);
+        return jsonResponse({ code: 200, data: { dailySongs: [SONG] } });
+      case "/weapi/v1/discovery/recommend/resource":
+        assert.match(init.headers.Cookie, /MUSIC_U=mock-session/);
+        return jsonResponse({ code: 200, recommend: [saved] });
       case "/weapi/v6/playlist/detail":
         return jsonResponse({ code: 200, playlist: { ...owned, trackIds: [{ id: SONG.id }] } });
       case "/weapi/v3/song/detail":
@@ -293,10 +301,11 @@ test("netease native slots handle QR login, personal collections and roam", asyn
   };
   try {
     const cleanup = activate(api);
-    const { auth, library, roamTags, roam } = registered.sources[0];
+    const { auth, home, library, roamTags, roam } = registered.sources[0];
     assert.deepEqual(await auth.status(), { signedIn: false });
     assert.deepEqual(await library.playlists(), []);
     assert.deepEqual(await roam("liked"), []);
+    assert.deepEqual((await home()).map(({ key }) => key), ["charts"]);
     const { key, url } = await auth.qr.start();
     assert.equal(key, "key+test");
     assert.equal(new URL(url).searchParams.get("codekey"), key);
@@ -310,6 +319,10 @@ test("netease native slots handle QR login, personal collections and roam", asyn
     const lists = await library.playlists();
     assert.deepEqual(lists.map(({ id, saved, mine }) => [id, saved, mine]), [["101", true, false], ["100", false, true]]);
     assert.equal((await library.liked())[0].id, String(SONG.id));
+    const [daily, recommend, charts] = await home();
+    assert.equal(daily.tracks[0].id, String(SONG.id));
+    assert.equal(recommend.playlists[0].id, String(saved.id));
+    assert.equal(charts.playlists[0].id, String(owned.id));
     assert.equal((await roam("liked"))[0].id, String(SONG.id));
     assert.ok((await roamTags()).includes("摇滚"));
     assert.equal((await roam("摇滚"))[0].id, String(SONG.id));
