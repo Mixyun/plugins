@@ -271,7 +271,7 @@ test("netease native slots handle QR login, personal collections and roam", asyn
       return cryptoAPI.aesEncrypt(data, key, iv, options);
     },
   };
-  const owned = { id: 100, name: "我的喜欢", trackCount: 1, creator: { userId: 7, nickname: "歌迷" } };
+  const owned = { id: 100, name: "我的喜欢", coverImgUrl: "http://p1.music.126.net/my-likes.jpg", trackCount: 1, creator: { userId: 7, nickname: "歌迷" } };
   const saved = { id: 101, name: "收藏歌单", subscribed: true, creator: { userId: 8, nickname: "朋友" } };
   const pollCodes = [801, 802, 803, 800];
   globalThis.fetch = async (url, init) => {
@@ -334,6 +334,10 @@ test("netease native slots handle QR login, personal collections and roam", asyn
     });
     const lists = await library.playlists();
     assert.deepEqual(lists.map(({ id, saved, mine }) => [id, saved, mine]), [["101", true, false], ["100", false, true]]);
+    assert.deepEqual(lists[1].artwork, [
+      { url: "https://p1.music.126.net/my-likes.jpg?param=120y120", width: 120, height: 120 },
+      { url: "https://p1.music.126.net/my-likes.jpg?param=544y544", width: 544, height: 544 },
+    ]);
     assert.equal((await library.liked())[0].id, String(SONG.id));
     const [daily, recommend, charts] = await home();
     assert.equal(daily.tracks[0].id, String(SONG.id));

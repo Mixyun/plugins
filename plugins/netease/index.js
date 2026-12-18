@@ -175,9 +175,11 @@ function picURL(id) {
 
 function artwork(pic) {
   if (!pic) return [];
+  // The personal playlist API returns HTTP artwork, which the host rejects.
+  const url = pic.replace(/^http:/i, "https:");
   return [
-    { url: pic + "?param=120y120", width: 120, height: 120 },
-    { url: pic + "?param=544y544", width: 544, height: 544 },
+    { url: url + "?param=120y120", width: 120, height: 120 },
+    { url: url + "?param=544y544", width: 544, height: 544 },
   ];
 }
 
