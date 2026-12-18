@@ -4,9 +4,6 @@ const KUGOU_REFERER = "https://www.kugou.com/";
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
-const SIDEBAR_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 8v8"/><path d="M15 8l-6 4 6 4"/></svg>';
-
 function normalizeHash(raw) {
   const s = String(raw || "").trim().toUpperCase();
   return /^[0-9A-F]{32}$/.test(s) ? s : "";
@@ -162,13 +159,6 @@ async function resolveKugou(track) {
   };
 }
 
-function formatDuration(ms) {
-  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
 export default function activate(api) {
   const offSource = api.sources.register({
     id: "kugou",
@@ -178,90 +168,7 @@ export default function activate(api) {
     resolve: resolveKugou,
   });
 
-  const offSidebar = api.ui.addSidebarItem({
-    id: "kugou-search",
-    label: "酷狗音乐",
-    page: "search",
-    icon: SIDEBAR_ICON,
-  });
-
-  const offPage = api.ui.addPage({
-    name: "search",
-    title: "酷狗音乐",
-    render(view) {
-      const { text, heading, button, row, column, input, spacer } = api.ui;
-      let query = "";
-      let loading = false;
-      let errorMsg = "";
-      let results = [];
-      let disposed = false;
-
-      const draw = () => {
-        if (disposed) return;
-        const nodes = [
-          input({
-            placeholder: "搜索酷狗歌曲、歌手...",
-            value: query,
-            onSubmit: async (q) => {
-              query = String(q || "").trim();
-              if (!query) return;
-              loading = true;
-              errorMsg = "";
-              draw();
-              try {
-                results = await api.sources.search("kugou", query);
-              } catch (err) {
-                results = [];
-                errorMsg = err && err.message ? err.message : String(err);
-              } finally {
-                loading = false;
-                draw();
-              }
-            },
-          }),
-          spacer(12),
-        ];
-
-        if (loading) {
-          nodes.push(text("正在搜索酷狗音乐...", { tone: "muted" }));
-        } else if (errorMsg) {
-          nodes.push(text(errorMsg, { tone: "danger" }));
-        } else if (results.length > 0) {
-          nodes.push(heading(`搜索结果（${results.length}）`));
-          nodes.push(
-            column(
-              results.map((t, idx) => {
-                const artist = (t.artists || []).map((a) => a.name).join(" / ") || "未知歌手";
-                const dur = formatDuration(t.durationMs);
-                return row(
-                  [
-                    button("播放", () => api.player.playTracks(results, idx), { primary: idx === 0 }),
-                    text(`${t.title} — ${artist} (${dur})`),
-                  ],
-                  { gap: 10 },
-                );
-              }),
-              { gap: 8 },
-            ),
-          );
-        } else if (query) {
-          nodes.push(text("未找到匹配的歌曲。", { tone: "muted" }));
-        } else {
-          nodes.push(text("输入关键词并按回车搜索酷狗音乐公开曲库。", { tone: "muted" }));
-        }
-        view.set(...nodes);
-      };
-
-      draw();
-      return () => {
-        disposed = true;
-      };
-    },
-  });
-
   return () => {
-    offPage();
-    offSidebar();
     offSource();
   };
 }

@@ -3,9 +3,6 @@ const SITE_URL = "https://www.bilibili.com/";
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
-const SIDEBAR_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M8 3l3 3"/><path d="M16 3l-3 3"/><path d="M9 11v2"/><path d="M15 11v2"/></svg>';
-
 const BV_RE = /^BV[0-9A-Za-z]{10}$/;
 
 function splitBiliID(raw) {
@@ -195,13 +192,6 @@ async function resolveBilibili(track, options) {
   };
 }
 
-function formatDuration(ms) {
-  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
 export default function activate(api) {
   const offSource = api.sources.register({
     id: "bilibili",
@@ -212,90 +202,7 @@ export default function activate(api) {
     resolve: resolveBilibili,
   });
 
-  const offSidebar = api.ui.addSidebarItem({
-    id: "bilibili-search",
-    label: "哔哩哔哩",
-    page: "search",
-    icon: SIDEBAR_ICON,
-  });
-
-  const offPage = api.ui.addPage({
-    name: "search",
-    title: "哔哩哔哩",
-    render(view) {
-      const { text, heading, button, row, column, input, spacer } = api.ui;
-      let query = "";
-      let loading = false;
-      let errorMsg = "";
-      let results = [];
-      let disposed = false;
-
-      const draw = () => {
-        if (disposed) return;
-        const nodes = [
-          input({
-            placeholder: "搜索 B 站视频或直接输入 BV 号...",
-            value: query,
-            onSubmit: async (q) => {
-              query = String(q || "").trim();
-              if (!query) return;
-              loading = true;
-              errorMsg = "";
-              draw();
-              try {
-                results = await api.sources.search("bilibili", query);
-              } catch (err) {
-                results = [];
-                errorMsg = err && err.message ? err.message : String(err);
-              } finally {
-                loading = false;
-                draw();
-              }
-            },
-          }),
-          spacer(12),
-        ];
-
-        if (loading) {
-          nodes.push(text("正在搜索哔哩哔哩...", { tone: "muted" }));
-        } else if (errorMsg) {
-          nodes.push(text(errorMsg, { tone: "danger" }));
-        } else if (results.length > 0) {
-          nodes.push(heading(`搜索结果（${results.length}）`));
-          nodes.push(
-            column(
-              results.map((t, idx) => {
-                const author = (t.artists || []).map((a) => a.name).join(" / ") || "未知 UP 主";
-                const dur = formatDuration(t.durationMs);
-                return row(
-                  [
-                    button("播放", () => api.player.playTracks(results, idx), { primary: idx === 0 }),
-                    text(`${t.title} — ${author} (${dur})`),
-                  ],
-                  { gap: 10 },
-                );
-              }),
-              { gap: 8 },
-            ),
-          );
-        } else if (query) {
-          nodes.push(text("未找到匹配的视频。", { tone: "muted" }));
-        } else {
-          nodes.push(text("输入关键词或 BV 号并按回车搜索哔哩哔哩音频。", { tone: "muted" }));
-        }
-        view.set(...nodes);
-      };
-
-      draw();
-      return () => {
-        disposed = true;
-      };
-    },
-  });
-
   return () => {
-    offPage();
-    offSidebar();
     offSource();
   };
 }
