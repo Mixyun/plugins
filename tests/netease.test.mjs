@@ -263,16 +263,32 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
 test("netease native slots handle QR login, personal collections and roam", async () => {
   const origFetch = globalThis.fetch;
   const { api, registered, store } = makeMockAPI();
+  let qrPayload;
+  api.crypto = {
+    ...api.crypto,
+    aesEncrypt(data, key, iv, options) {
+      if (options.mode === "ecb") qrPayload = JSON.parse(data.split("-36cd479b6b5-")[1]);
+      return cryptoAPI.aesEncrypt(data, key, iv, options);
+    },
+  };
   const owned = { id: 100, name: "我的喜欢", coverImgUrl: "http://p1.music.126.net/my-likes.jpg", trackCount: 1, creator: { userId: 7, nickname: "歌迷" } };
   const saved = { id: 101, name: "收藏歌单", subscribed: true, creator: { userId: 8, nickname: "朋友" } };
   const pollCodes = [801, 802, 803, 800];
   globalThis.fetch = async (url, init) => {
-    const path = new URL(url).pathname;
+    const { hostname, pathname: path } = new URL(url);
     switch (path) {
-      case "/weapi/login/qrcode/unikey":
+      case "/eapi/login/qrcode/unikey":
+        assert.equal(hostname, "interfacepc.music.163.com");
+        assert.equal(JSON.parse(qrPayload.header).os, "pc");
+        assert.equal(qrPayload.type, 3);
+        assert.doesNotMatch(init.headers.Cookie, /MUSIC_U=/);
         return jsonResponse({ code: 200, unikey: "key+test" });
-      case "/weapi/login/qrcode/client/login": {
+      case "/eapi/login/qrcode/client/login": {
         const code = pollCodes.shift();
+        assert.equal(hostname, "interfacepc.music.163.com");
+        assert.equal(JSON.parse(qrPayload.header).os, "pc");
+        assert.equal(qrPayload.type, 3);
+        assert.equal(qrPayload.key, "key+test");
         assert.doesNotMatch(init.headers.Cookie, /MUSIC_U=/);
         return jsonResponse({ code }, code === 803 ? { "Set-Cookie": ["MUSIC_U=mock-session; Path=/"] } : {});
       }
