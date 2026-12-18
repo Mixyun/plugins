@@ -624,7 +624,7 @@ async function songAudio(native, level) {
   if (d.freeTrialInfo && d.freeTrialInfo !== null && String(d.freeTrialInfo).trim() !== "" && String(d.freeTrialInfo) !== "null") {
     throw new Error("unavailable");
   }
-  const url = String(d.url || "").trim();
+  const url = String(d.url || "").trim().replace(/^http:\/\//i, "https://");
   if (!url) throw new Error("unavailable");
   let typ = String(d.type || d.encodeType || "").trim().toLowerCase();
   if (!mimeFor(typ)) throw new Error("unknown-audio-format");

@@ -155,7 +155,7 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
     if (u.endsWith("/eapi/song/enhance/player/url/v1")) {
       return jsonResponse({
         code: 200,
-        data: [{ id: SONG.id, code: 200, url: "https://m7.music.126.net/audio.flac", type: "flac", level: "hires", br: 999000, expi: 1200 }],
+        data: [{ id: SONG.id, code: 200, url: "http://m7.music.126.net/audio.flac", type: "flac", level: "hires", br: 999000, expi: 1200 }],
       });
     }
     if (u.endsWith("/weapi/song/lyric/v1")) {
