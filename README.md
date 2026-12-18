@@ -9,9 +9,13 @@
 
 ## 目录中的插件
 
-| 插件 id | 名称 | 版本 | 权限 | 说明 |
-|---|---|---|---|---|
-| `remaining-time` | Remaining Time | 1.0.0 | `playback` | 在侧边栏页面和播放页小组件中显示当前曲目及后续队列的剩余时间，并可在命令面板中播报。 |
+| 插件 id | 名称 | 版本 | 音源 | 权限 | 说明 |
+|---|---|---|---|---|---|
+| `remaining-time` | Remaining Time | 1.0.0 | — | `playback` | 在侧边栏页面和播放页小组件中显示当前曲目及后续队列的剩余时间，并可在命令面板中播报。 |
+| `kugou` | 酷狗音乐 | 1.0.1 | `kugou` | `network`, `playback` | 接入酷狗音乐公开搜索与免费音频播放。 |
+| `qqmusic` | QQ 音乐 | 1.0.1 | `qqmusic` | `network`, `playback` | 接入 QQ 音乐公开搜索、音频解析与歌词服务。 |
+| `bilibili` | 哔哩哔哩 | 1.0.1 | `bilibili` | `network`, `playback` | 接入哔哩哔哩公开视频搜索、BV 号解析与 DASH 音频流播放。 |
+| `netease` | 网易云音乐 | 1.1.2 | `netease` | `network`, `playback`, `storage` | 接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。 |
 
 `remaining-time` 只读取播放器状态，不访问网络、不发送通知、不保存任何数据。
 
@@ -56,6 +60,7 @@ README.md
       "version": "1.0.0",
       "author": "你的名字",
       "description": "一句话说明插件做什么。",
+      "source": "netease",
       "path": "plugins/remaining-time",
       "files": ["plugin.json", "index.js"],
       "checksums": {
@@ -78,6 +83,7 @@ README.md
   - `path`：固定为 `plugins/<id>`。
   - `files`：相对于插件目录的文件列表（1–64 个），不能是绝对路径或包含 `.`、`..` 路径段；必须包含 `plugin.json` 和 `main` 指定的 `.js` 文件，并与 `plugin.json` 的 `files` 集合一致。索引只下载这里列出的文件。
   - `checksums`：必填对象，键必须与 `files` 完全一致，值为对应文件内容的 64 位小写十六进制 SHA-256。旧版 Mixyun 会忽略未知字段，仍可正常读取；新版客户端可用它校验下载文件。
+  - `source`：可选，插件接入的音源标识（如 `netease`、`qqmusic`、`kugou`、`bilibili`），与 `plugin.json` 一致。非音源插件省略；旧插件也可以省略，Mixyun 会显示默认图标。
   - `permissions`：与 `plugin.json` 一致，只能使用下方权限表中的值。
   - `api`：固定为 `2`，表示适用于 Mixyun 当前的插件 API。
 
@@ -90,6 +96,7 @@ README.md
   "version": "1.0.0",
   "author": "你的名字",
   "description": "一句话说明插件做什么。",
+  "source": "netease",
   "main": "index.js",
   "api": 2,
   "permissions": ["playback"],
@@ -97,6 +104,7 @@ README.md
 }
 ```
 
+- `source`：可选，插件接入的音源标识，须与 `registry.json` 中一致；非音源插件省略。
 - `main`：插件入口 ES 模块，必须是插件目录内的 `.js` 文件。
 - `files`：需要安装的文件清单，至少包含 `plugin.json` 与 `main`；源码文件（如 `index.ts`）可以留在仓库中，但不要列入 `files`。
 - 模块默认导出一个 `activate(api)` 函数；返回的清理函数会在禁用、更新、移除插件或 Mixyun 退出时调用。插件通过 `api.ui`、`api.commands`、`api.player` 等接口扩展功能。
@@ -136,7 +144,7 @@ README.md
 - 每个条目的 `id` 唯一且合法，`path` 必须等于所在类型的 `<folder>/<id>`；
 - `files` 中的路径安全、无目录穿越，且每个列出的文件都真实存在、为普通文件且不超过 8 MB；
 - `checksums` 与 `files` 的键集合完全一致，每个值都是 64 位小写十六进制，并与实际文件内容的 SHA-256 匹配；
-- `plugin.json` 存在且可解析，其 `id`、`name`、`version`、`author`、`description`、`permissions`、`api` 与索引一致；
+- `plugin.json` 存在且可解析，其 `id`、`name`、`version`、`author`、`description`、`source`（可选）、`permissions`、`api` 与索引一致；
 - `plugin.json` 的 `main` 是合法的 `.js` 文件并包含在 `files` 中，索引与清单的 `files` 集合一致；
 - `plugins/` 下每个插件文件夹都在 `registry.json` 中有对应条目，避免遗漏登记。
 

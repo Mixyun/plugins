@@ -4,6 +4,7 @@
   "version": "1.0.1",
   "author": "Shizuku11451",
   "description": "接入哔哩哔哩公开视频搜索、BV 号解析与 DASH 音频流播放。",
+  "source": "bilibili",
   "main": "index.js",
   "api": 2,
   "permissions": ["network", "playback"],

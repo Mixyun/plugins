@@ -97,6 +97,17 @@ test("rejects string permissions even when both sides match", (t) => {
   assert.match(result.stderr, /permissions must be an array/);
 });
 
+test("requires registry and manifest source to match", (t) => {
+  const dir = fixture(t);
+  const registryPath = path.join(dir, "registry.json");
+  const registry = readJSON(registryPath);
+  registry.plugins.find((plugin) => plugin.id === "netease").source = "kugou";
+  writeJSON(registryPath, registry);
+  const result = validate(dir);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /source does not match registry/);
+});
+
 test("counts the name limit in UTF-8 bytes", (t) => {
   for (const [count, accepted] of [
     [20, true],
