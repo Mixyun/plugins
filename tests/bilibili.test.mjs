@@ -5,6 +5,7 @@ import activate from "../plugins/bilibili/index.js";
 function makeMockAPI() {
   const registered = { sources: [], sidebar: [], pages: [] };
   const api = {
+    storage: new Map(),
     sources: {
       register(src) {
         registered.sources.push(src);
@@ -130,4 +131,42 @@ test("bilibili plugin searches videos and resolves DASH audio with Referer", asy
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("native QR login keeps the session for Bilibili API requests until sign-out", async (t) => {
+  const { api, registered } = makeMockAPI();
+  activate(api);
+  const source = registered.sources[0];
+  const { auth } = source;
+  const origFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = origFetch; });
+  const qrURL = "https://account.bilibili.com/h5/account-h5/auth/scan-web?test";
+  let code = 86101;
+  let cookie = "";
+  globalThis.fetch = async (url, options) => {
+    const headers = { getSetCookie: () => cookie ? [cookie] : [] };
+    let data;
+    if (url.startsWith("https://passport.bilibili.com/")) {
+      assert.equal(options.headers.Cookie, undefined);
+      data = url.endsWith("generate") ? { url: qrURL, qrcode_key: "key" } : { code };
+    } else {
+      assert.equal(options.headers.Cookie, "SESSDATA=test%2Csession");
+      data = { isLogin: true, mid: 42, uname: "Listener" };
+    }
+    return { ok: true, headers, json: async () => ({ code: 0, data }) };
+  };
+  assert.equal((await auth.status()).signedIn, false);
+  assert.deepEqual(await auth.qr.start(), { url: qrURL, key: "key" });
+  for (const [value, expected] of [[86101, "waiting"], [86090, "confirm"], [86038, "expired"]]) {
+    code = value;
+    assert.equal((await auth.qr.poll("key")).status, expected);
+  }
+  code = 0;
+  await assert.rejects(auth.qr.poll("key"), /会话/);
+  cookie = "SESSDATA=test%2Csession; Path=/; HttpOnly";
+  assert.equal((await auth.qr.poll("key")).status, "signedIn");
+  assert.equal((await auth.status()).name, "Listener");
+  await source.search("music");
+  await auth.signOut();
+  assert.equal((await auth.status()).signedIn, false);
 });

@@ -67,21 +67,22 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "author": "Shizuku11451",
-      "description": "接入哔哩哔哩公开视频搜索、BV 号解析与 DASH 音频流播放。",
+      "description": "接入哔哩哔哩扫码登录、视频搜索、BV 号解析与 DASH 音频流播放。",
       "path": "plugins/bilibili",
       "files": [
         "plugin.json",
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "e35ea40fa867ad16efc3c82a0cd7ac8b4d96d13ea091bff8e6cc8aa7318eb019",
-        "index.js": "f13e21056afd522df0c1e2631984bf6a8252719b6c59c87395fd2b04496a6a29"
+        "plugin.json": "6b0508be856051afe731668f7635ad7e2ea8c6ddd61459d795c7786f5c0263d9",
+        "index.js": "3e8ff17e53bb90b3bc77cbf3914767c1f981b1adb2d18c1e58b5926120fedac4"
       },
       "permissions": [
         "network",
-        "playback"
+        "playback",
+        "storage"
       ],
       "api": 2
     },

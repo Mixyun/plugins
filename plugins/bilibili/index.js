@@ -49,25 +49,68 @@ function normalizeArtwork(pic) {
   return [{ url: u, width: 640, height: 400 }];
 }
 
+const QR_BASE = "https://passport.bilibili.com/x/passport-login/web/qrcode/";
+let storage;
+
+async function requestJSON(url, session) {
+  const headers = { "User-Agent": USER_AGENT, Referer: SITE_URL, Accept: "application/json" };
+  if (session) headers.Cookie = "SESSDATA=" + session;
+  const res = await fetch(url, { headers, redirect: "manual" });
+  if (!res.ok) throw new Error(`哔哩哔哩接口请求失败 (HTTP ${res.status})`);
+  const payload = await res.json();
+  if (!payload || payload.code !== 0) {
+    if (payload && payload.code === -101 && url === API_BASE + "web-interface/nav") return { data: { isLogin: false } };
+    throw new Error((payload && payload.message) || "哔哩哔哩接口返回异常");
+  }
+  return { data: payload.data, headers: res.headers };
+}
+
 async function apiGet(path, params) {
   const qs = Object.entries(params)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join("&");
-  const res = await fetch(`${API_BASE}${path}?${qs}`, {
-    headers: {
-      "User-Agent": USER_AGENT,
-      Referer: SITE_URL,
-      Accept: "application/json",
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`哔哩哔哩接口请求失败 (HTTP ${res.status})`);
+  const session = await storage.get("session");
+  const { data } = await requestJSON(`${API_BASE}${path}?${qs}`, session);
+  return data;
+}
+
+async function account() {
+  const session = await storage.get("session");
+  if (!session) return { signedIn: false };
+  const { data } = await requestJSON(API_BASE + "web-interface/nav", session);
+  if (!data.isLogin) return { signedIn: false };
+  return {
+    signedIn: true,
+    id: String(data.mid),
+    name: data.uname || "",
+    avatar: String(data.face || "").replace(/^http:/, "https:"),
+  };
+}
+
+async function startQR() {
+  const { data } = await requestJSON(QR_BASE + "generate");
+  if (!data || !data.qrcode_key || !data.url) throw new Error("哔哩哔哩未返回登录二维码");
+  return { key: data.qrcode_key, url: data.url };
+}
+
+async function pollQR(key) {
+  const { data, headers } = await requestJSON(QR_BASE + "poll?qrcode_key=" + encodeURIComponent(key));
+  switch (data.code) {
+    case 86101: return { status: "waiting" };
+    case 86090: return { status: "confirm" };
+    case 86038: return { status: "expired" };
+    case 0: {
+      for (const cookie of headers.getSetCookie()) {
+        const match = /^SESSDATA=([^;\s]+)/.exec(cookie);
+        if (match) {
+          await storage.set("session", match[1]);
+          return { status: "signedIn" };
+        }
+      }
+      throw new Error("哔哩哔哩未返回登录会话");
+    }
+    default: throw new Error("哔哩哔哩扫码状态异常");
   }
-  const payload = await res.json();
-  if (!payload || Number(payload.code) !== 0) {
-    throw new Error(payload && payload.message ? String(payload.message) : "哔哩哔哩接口返回异常");
-  }
-  return payload.data;
 }
 
 async function lookupBV(bvid) {
@@ -193,11 +236,17 @@ async function resolveBilibili(track, options) {
 }
 
 export default function activate(api) {
+  storage = api.storage;
   const offSource = api.sources.register({
     id: "bilibili",
     name: "哔哩哔哩",
-    hosts: ["*.bilivideo.com", "*.bilivideo.cn", "*.mountaintoys.cn", "*.hdslb.com", "www.bilibili.com"],
+    hosts: ["*.bilivideo.com", "*.bilivideo.cn", "*.mountaintoys.cn", "*.hdslb.com", "www.bilibili.com", "account.bilibili.com"],
     selectQuality: true,
+    auth: {
+      status: account,
+      signOut: () => storage.delete("session"),
+      qr: { start: startQR, poll: pollQR },
+    },
     search: searchBilibili,
     resolve: resolveBilibili,
   });
