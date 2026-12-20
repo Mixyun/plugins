@@ -3,7 +3,7 @@
 // No dependencies: run with `node scripts/validate.mjs`.
 
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir } from "node:fs/promises";
+import { lstat, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -258,7 +258,57 @@ async function checkFolderIndex(folder, ids) {
   }
 }
 
-const registry = await readJSON(path.join(root, "registry.json"), "registry.json");
+// Keep the published order and any registry-only metadata. Only the plugin
+// named by the contributor is refreshed, so unrelated changes stay visible.
+async function syncPlugin(registry, id) {
+  if (!ID_RE.test(id)) throw new Error("expected a plugin directory name");
+  const dir = path.join(root, "plugins", id);
+  if (!(await lstat(dir)).isDirectory()) throw new Error(`invalid plugin directory: ${id}`);
+  const file = path.join(dir, "plugin.json");
+  if (!(await lstat(file)).isFile()) throw new Error(`invalid manifest: ${file}`);
+  const manifest = await readJSON(file, `${id}/plugin.json`);
+  if (!manifest) return;
+  if (manifest.id !== id || !Array.isArray(manifest.files)) {
+    throw new Error(`${id}/plugin.json: expected matching id and a files array`);
+  }
+  const checksums = Object.create(null);
+  for (const name of manifest.files) {
+    if (!validFile(name)) throw new Error(`${id}: invalid file path ${name}`);
+    const full = path.join(dir, name);
+    const info = await lstat(full);
+    if (!info.isFile() || info.size > MAX_FILE_SIZE) throw new Error(`${id}: invalid file ${name}`);
+    checksums[name] = await fileSHA256(full);
+  }
+  let entry = registry.plugins.find(item => item.id === id);
+  if (!entry) {
+    entry = {};
+    registry.plugins.push(entry);
+  }
+  for (const field of ["id", "name", "version", "author", "description", "source", "icon"]) {
+    if (manifest[field] === undefined) delete entry[field];
+    else entry[field] = manifest[field];
+  }
+  entry.path = `plugins/${id}`;
+  entry.files = manifest.files;
+  entry.checksums = checksums;
+  entry.permissions = manifest.permissions ?? [];
+  entry.api = manifest.api;
+}
+
+const registryPath = path.join(root, "registry.json");
+const registry = await readJSON(registryPath, "registry.json");
+const sync = process.argv[2] === "--sync";
+if (sync && process.argv.length !== 4) {
+  console.error("Usage: node scripts/validate.mjs --sync <plugin-id>");
+  process.exit(1);
+}
+if (sync && Array.isArray(registry?.plugins)) {
+  try {
+    await syncPlugin(registry, process.argv[3]);
+  } catch (error) {
+    fail(error.message);
+  }
+}
 if (registry) {
   if (typeof registry !== "object" || Array.isArray(registry)) {
     fail("registry.json: must be an object");
@@ -287,6 +337,15 @@ if (errors.length) {
   console.error(`registry check failed with ${errors.length} problem(s):`);
   for (const error of errors) console.error(`- ${error}`);
   process.exit(1);
+}
+if (sync) {
+  const temp = `${registryPath}.${process.pid}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(registry, null, 2) + "\n", { flag: "wx" });
+    await rename(temp, registryPath);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 const pluginCount = Array.isArray(registry?.plugins) ? registry.plugins.length : 0;
 const themeCount = Array.isArray(registry?.themes) ? registry.themes.length : 0;
