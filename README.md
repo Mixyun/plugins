@@ -13,9 +13,9 @@
 |---|---|---|---|---|---|
 | `remaining-time` | Remaining Time | 1.0.0 | — | `playback` | 在侧边栏页面和播放页小组件中显示当前曲目及后续队列的剩余时间，并可在命令面板中播报。 |
 | `kugou` | 酷狗音乐 | 1.0.1 | `kugou` | `network`, `playback` | 接入酷狗音乐公开搜索与免费音频播放。 |
-| `qqmusic` | QQ 音乐 | 1.0.1 | `qqmusic` | `network`, `playback` | 接入 QQ 音乐公开搜索、音频解析与歌词服务。 |
-| `bilibili` | 哔哩哔哩 | 1.0.1 | `bilibili` | `network`, `playback` | 接入哔哩哔哩公开视频搜索、BV 号解析与 DASH 音频流播放。 |
-| `netease` | 网易云音乐 | 1.1.2 | `netease` | `network`, `playback`, `storage` | 接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。 |
+| `qqmusic` | QQ 音乐 | 1.1.0 | `qqmusic` | `network`, `playback`, `storage` | 接入 QQ 音乐扫码登录、自建歌单、我喜欢、搜索、音频播放与歌词服务。 |
+| `bilibili` | 哔哩哔哩 | 1.2.0 | `bilibili` | `network`, `playback`, `storage` | 接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。 |
+| `netease` | 网易云音乐 | 1.1.3 | `netease` | `network`, `playback`, `storage` | 接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。 |
 
 `remaining-time` 只读取播放器状态，不访问网络、不发送通知、不保存任何数据。
 

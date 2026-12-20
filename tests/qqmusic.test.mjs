@@ -5,6 +5,7 @@ import activate from "../plugins/qqmusic/index.js";
 function makeMockAPI() {
   const registered = { sources: [], lyrics: [], sidebar: [], pages: [] };
   const api = {
+    storage: new Map(),
     sources: {
       register(src) {
         registered.sources.push(src);
@@ -138,4 +139,62 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("QQ login verifies the account before saving, loads liked songs and keeps credentials off the CDN", async (t) => {
+  const { api, registered } = makeMockAPI();
+  api.crypto = { randomBytes: (size) => new Uint8Array(size) };
+  activate(api);
+  const source = registered.sources[0];
+  const { auth } = source;
+  const mid = "00000000000001";
+  let verified = false;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.redirect, "manual");
+    if (url.includes("/ptqrshow?")) return new Response(new Uint8Array([137, 80]), { headers: { "Set-Cookie": "qrsig=qr" } });
+    if (url.includes("/ptqrlogin?")) {
+      assert.equal(options.headers.Cookie, "qrsig=qr");
+      return new Response("ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?uin=42&ptsigx=ok','0','','')");
+    }
+    if (url.includes("/check_sig?")) return new Response(null, { status: 302, headers: { "Set-Cookie": "p_skey=sample" } });
+    if (url.endsWith("/authorize")) {
+      const state = new URLSearchParams(options.body).get("state");
+      return new Response(null, { status: 302, headers: { Location: `https://y.qq.com/portal/wx_redirect.html?code=ok&state=${state}` } });
+    }
+    assert.equal(url, "https://u.y.qq.com/cgi-bin/musicu.fcg");
+    const body = JSON.parse(options.body);
+    const reply = (data) => Response.json({ code: 0, req: { code: 0, data } });
+    if (body.req?.method === "QQLogin") return reply({ musicid: 42, musickey: "sample" });
+    assert.equal(body.comm.authst, "sample");
+    if (body.req_1) {
+      assert.equal(body.req_1.param.loginflag, 1);
+      return Response.json({ req_1: { data: { midurlinfo: [{ purl: "test.mp3" }] } } });
+    }
+    switch (body.req.method) {
+      case "GetLoginUserInfo": return reply({ uin: verified ? 42 : 43, nick: "Listener" });
+      case "GetPlaylistByUin": return reply({ v_playlist: [{ tid: 9, dirId: 201, dirName: "Liked" }] });
+      case "CgiGetDiss": {
+        assert.equal(body.req.param.disstid, 9);
+        const offset = body.req.param.song_begin;
+        return reply({ total_song_num: 2, songlist: [{ mid: offset ? "00000000000002" : mid, name: "Song" }] });
+      }
+      default: assert.fail(body.req.method);
+    }
+  });
+  const qr = await auth.qr.start();
+  assert.ok(qr.png);
+  await assert.rejects(auth.qr.poll(qr.key), /验证失败/);
+  assert.equal(api.storage.size, 0);
+  verified = true;
+  assert.equal((await auth.qr.poll(qr.key)).status, "signedIn");
+  assert.equal((await auth.status()).name, "Listener");
+  const [list] = await source.library.playlists();
+  const liked = await source.library.liked();
+  assert.equal(liked.length, 2);
+  assert.deepEqual((await source.playlist(list.id)).tracks, liked);
+  const audio = await source.resolve(liked[0]);
+  assert.deepEqual(audio.headers, { Referer: "https://y.qq.com/" });
+  await auth.signOut();
+  assert.equal((await auth.status()).signedIn, false);
+  await assert.rejects(source.playlist(list.id), /登录/);
 });

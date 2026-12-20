@@ -47,9 +47,9 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "author": "Shizuku11451",
-      "description": "接入 QQ 音乐公开搜索、音频解析与歌词服务。",
+      "description": "接入 QQ 音乐扫码登录、自建歌单、我喜欢、搜索、音频播放与歌词服务。",
       "source": "qqmusic",
       "path": "plugins/qqmusic",
       "files": [
@@ -57,21 +57,22 @@
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "2d40b89c1ea565ae80c0441c4dbcc64c699d9f5d0ad10eebb4602a4f7893b23c",
-        "index.js": "3b5accd6012cfdc1515c5fdb595c72c80eb6f0a2c7a937c5947c7546b22bdff7"
+        "plugin.json": "6c74f7e5bea731ab9b4fa929dcf2fff8bbf78aa635e4498d727b61e2b00fffc6",
+        "index.js": "28b2729f17c98e6be5ecf6ecf9c63d80cc7983725d700f2dca05814846dacde2"
       },
       "permissions": [
         "network",
-        "playback"
+        "playback",
+        "storage"
       ],
       "api": 2
     },
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "author": "Shizuku11451",
-      "description": "接入哔哩哔哩扫码登录、视频搜索、BV 号解析与 DASH 音频流播放。",
+      "description": "接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。",
       "source": "bilibili",
       "path": "plugins/bilibili",
       "files": [
@@ -79,8 +80,8 @@
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "1a9dc0e14b20d66e6bd23f231ed1589ff4e7d718c12a32f4f5260fefa6171538",
-        "index.js": "3e8ff17e53bb90b3bc77cbf3914767c1f981b1adb2d18c1e58b5926120fedac4"
+        "plugin.json": "7e141da9c48297762aafe4693feb8e8ead2ff1b2c728aa63da2d27a555a45d23",
+        "index.js": "9ca651b0871fed99a68933f81d4d485c625ad99e9f2360fc612b14bb7842eb05"
       },
       "permissions": [
         "network",
