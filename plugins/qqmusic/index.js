@@ -578,12 +578,8 @@ export default function activate(api) {
     id: "qqmusic",
     name: "QQ 音乐",
     async query(track, q) {
-      const idStr = String((track && track.id) || "");
-      const parts = idStr.split(":");
-      const maybeMid = parts[parts.length - 1];
-      if (validMID(maybeMid)) {
-        return fetchLyricsByMID(maybeMid);
-      }
+      const own = /^pl:qqmusic\/qqmusic:([A-Za-z0-9]{14})$/.exec(track && track.id);
+      if (own) return fetchLyricsByMID(own[1]);
       const keyword = [q && q.title, q && q.artist].filter(Boolean).join(" ").trim();
       if (!keyword) return null;
       const songs = await searchQQMusic(keyword);

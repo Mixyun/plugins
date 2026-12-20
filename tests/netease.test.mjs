@@ -233,6 +233,10 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
     const provider = await registered.lyrics[0].query({ id: `pl:netease/netease:${SONG.id}` }, { title: "晴天", artist: "周杰伦" });
     assert.equal(provider.lines[1].text, "从出生那年就飘着");
 
+    const start = calls.length;
+    await registered.lyrics[0].query({ id: "pl:other/other:123456" }, { title: "晴天", artist: "周杰伦" });
+    assert.match(calls[start], /cloudsearch\/get\/web$/);
+
     const album = await src.album("18900");
     assert.equal(album.id, "18900");
     assert.equal(album.tracks[0].id, String(SONG.id));

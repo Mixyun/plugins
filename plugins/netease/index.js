@@ -795,12 +795,10 @@ export default function activate(pluginAPI) {
     id: "netease",
     name: "网易云音乐",
     async query(track, q) {
-      const idStr = String((track && track.id) || "");
-      const parts = idStr.split(":");
-      const maybeId = parts[parts.length - 1];
-      if (/^\d+$/.test(maybeId)) {
-        const l = await fetchLyrics(maybeId);
-        if (l) return l;
+      const own = /^pl:netease\/netease:(\d+)$/.exec(track && track.id);
+      if (own) {
+        const lyrics = await fetchLyrics(own[1]);
+        if (lyrics) return lyrics;
       }
       const keyword = [q && q.title, q && q.artist].filter(Boolean).join(" ").trim();
       if (!keyword) return null;

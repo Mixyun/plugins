@@ -96,6 +96,7 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
       };
     }
     if (body.req_0 && body.req_0.method === "GetPlayLyricInfo") {
+      assert.equal(body.req_0.param.songMID, mid);
       return {
         ok: true,
         status: 200,
@@ -135,6 +136,10 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
     assert.equal(lyrics.lines[0].timeMs, 1500);
     assert.equal(lyrics.lines[0].text, "故事的小黄花");
 
+    const provider = registered.lyrics[0];
+    const foreign = await provider.query({ id: "pl:other/other:12345678901234" }, { title: "晴天", artist: "周杰伦" });
+    assert.equal(foreign.lines[0].text, lyrics.lines[0].text);
+    assert.equal((await provider.query({ id: `pl:qqmusic/qqmusic:${mid}` }, {})).lines.length, 2);
     cleanup();
   } finally {
     globalThis.fetch = origFetch;
