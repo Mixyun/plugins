@@ -155,3 +155,20 @@ test("rejects a checksum mismatch", (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /checksums for index\.js is/);
 });
+
+test("plugin icons must be listed images and match the manifest", (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, "registry.json");
+  const registry = readJSON(file);
+  const entry = registry.plugins.find(plugin => plugin.id === "kugou");
+  entry.icon = "index.js";
+  writeJSON(file, registry);
+  const invalid = validate(dir);
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /icon must be a relative/);
+  delete entry.icon;
+  writeJSON(file, registry);
+  const missing = validate(dir);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /icon does not match registry/);
+});

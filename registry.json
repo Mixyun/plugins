@@ -25,24 +25,27 @@
     {
       "id": "kugou",
       "name": "酷狗音乐",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Shizuku11451",
       "description": "接入酷狗音乐公开搜索与免费音频播放。",
       "source": "kugou",
       "path": "plugins/kugou",
       "files": [
         "plugin.json",
-        "index.js"
+        "index.js",
+        "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "5f1e9ba0761555227305554e9239443815d1d0c19c05ba8d6dea6e61cbaa96d6",
-        "index.js": "1916bf18f5e7456a2a57a0076cc1eef123d1bd877da3d615abc0642f45f815ab"
+        "plugin.json": "c940e263fa478902060281810ae95e6189c3d2ee1939657d13aa689df6c8cfc4",
+        "index.js": "1916bf18f5e7456a2a57a0076cc1eef123d1bd877da3d615abc0642f45f815ab",
+        "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
         "network",
         "playback"
       ],
-      "api": 2
+      "api": 2,
+      "icon": "icon.jpg"
     },
     {
       "id": "qqmusic",

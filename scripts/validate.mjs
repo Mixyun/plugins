@@ -220,6 +220,13 @@ async function checkEntry(kind, entry, folder, seen) {
     }
   }
   if (kind === "plugins") {
+    if (entry.icon !== undefined && entry.icon !== "" &&
+        (!validFile(entry.icon) || !/\.(png|jpe?g|webp)$/i.test(entry.icon) || !entry.files.includes(entry.icon))) {
+      fail(`${where}: icon must be a relative PNG, JPEG or WebP path listed in files`);
+    }
+    if ((manifest.icon ?? "") !== (entry.icon ?? "")) {
+      fail(`${where}: ${manifestName} icon does not match registry`);
+    }
     if (typeof manifest.main !== "string" || !validFile(manifest.main) || !manifest.main.endsWith(".js")) {
       fail(`${where}: ${manifestName} main must be a .js file in the plugin`);
     } else if (!entry.files.includes(manifest.main)) {

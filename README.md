@@ -12,7 +12,7 @@
 | 插件 id | 名称 | 版本 | 音源 | 权限 | 说明 |
 |---|---|---|---|---|---|
 | `remaining-time` | Remaining Time | 1.0.0 | — | `playback` | 在侧边栏页面和播放页小组件中显示当前曲目及后续队列的剩余时间，并可在命令面板中播报。 |
-| `kugou` | 酷狗音乐 | 1.0.1 | `kugou` | `network`, `playback` | 接入酷狗音乐公开搜索与免费音频播放。 |
+| `kugou` | 酷狗音乐 | 1.0.2 | `kugou` | `network`, `playback` | 接入酷狗音乐公开搜索与免费音频播放。 |
 | `qqmusic` | QQ 音乐 | 1.0.1 | `qqmusic` | `network`, `playback` | 接入 QQ 音乐公开搜索、音频解析与歌词服务。 |
 | `bilibili` | 哔哩哔哩 | 1.0.1 | `bilibili` | `network`, `playback` | 接入哔哩哔哩公开视频搜索、BV 号解析与 DASH 音频流播放。 |
 | `netease` | 网易云音乐 | 1.1.2 | `netease` | `network`, `playback`, `storage` | 接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。 |
@@ -82,7 +82,8 @@ README.md
   - `path`：固定为 `plugins/<id>`。
   - `files`：相对于插件目录的文件列表（1–64 个），不能是绝对路径或包含 `.`、`..` 路径段；必须包含 `plugin.json` 和 `main` 指定的 `.js` 文件，并与 `plugin.json` 的 `files` 集合一致。索引只下载这里列出的文件。
   - `checksums`：必填对象，键必须与 `files` 完全一致，值为对应文件内容的 64 位小写十六进制 SHA-256。旧版 Mixyun 会忽略未知字段，仍可正常读取；新版客户端可用它校验下载文件。
-  - `source`：可选，插件接入的音源标识（如 `netease`、`qqmusic`、`kugou`、`bilibili`），与 `plugin.json` 一致。非音源插件省略；旧插件也可以省略，Mixyun 会显示默认图标。
+  - `icon`：可选，插件市场卡片图标，例如 `images/icon.png`。支持 PNG、JPEG 和 WebP。请在 `plugin.json` 和 `registry.json` 填写相同的相对路径，并将图片加入两处 `files` 及索引的 `checksums`。示例见 `plugins/kugou`，图标沿用 Mixyun 客户端中的酷狗 App Store 图标（472208016）。
+- `source`：可选，插件接入的音源标识（如 `netease`、`qqmusic`、`kugou`、`bilibili`），与 `plugin.json` 一致。非音源插件省略；旧插件也可以省略，Mixyun 会显示默认图标。
   - `permissions`：与 `plugin.json` 一致，只能使用下方权限表中的值。
   - `api`：固定为 `2`，表示适用于 Mixyun 当前的插件 API。
 
@@ -102,6 +103,7 @@ README.md
 }
 ```
 
+- `icon`：可选，插件市场卡片图标，例如 `images/icon.png`。支持 PNG、JPEG 和 WebP。请在 `plugin.json` 和 `registry.json` 填写相同的相对路径，并将图片加入两处 `files` 及索引的 `checksums`。示例见 `plugins/kugou`，图标沿用 Mixyun 客户端中的酷狗 App Store 图标（472208016）。
 - `source`：可选，插件接入的音源标识，须与 `registry.json` 中一致；非音源插件省略。
 - `main`：插件入口 ES 模块，必须是插件目录内的 `.js` 文件。
 - `files`：需要安装的文件清单，至少包含 `plugin.json` 与 `main`；源码文件（如 `index.ts`）可以留在仓库中，但不要列入 `files`。
