@@ -2,10 +2,16 @@
 
 本仓库是 Mixyun 的独立插件索引与插件集合，遵循 Mixyun 当前插件规范（插件 API 2）。Mixyun 读取仓库根目录的 `registry.json`，再从索引所在目录下的 `plugins/<id>/` 下载插件清单与文件。这里只放公开的自制插件和索引，不包含主程序代码、私有数据或未授权的第三方内容。
 
-- 索引地址（无需登录，匿名可访问）：`https://raw.githubusercontent.com/Shizuku11451/mixyun-plugins/main/registry.json`
+- 索引地址（无需登录，匿名可访问）：`https://mixyun-market.shizuku11451.workers.dev/registry.json`
 - 默认分支：`main`
-- 首版使用 GitHub 原始文件服务，不发布 Release，也不部署其他服务。
-- `registry.json` 位于根目录并省略 `baseUrl`，因此所有相对路径都从该索引的同级目录解析，即 `https://raw.githubusercontent.com/Shizuku11451/mixyun-plugins/main/`。
+- 通过 Cloudflare Workers Static Assets 分发，GitHub 用于源码审核与校验。
+- `registry.json` 位于根目录并省略 `baseUrl`，因此所有相对路径都从该索引的同级目录解析，即 `https://mixyun-market.shizuku11451.workers.dev/`。
+
+## 发布到 Cloudflare
+
+运行 `node scripts/build-market.mjs` 校验索引并将登记文件复制到 `dist/`。首次运行 `npx wrangler@4.176.0 login`，随后运行 `npx wrangler@4.176.0 deploy` 发布。
+
+自动部署使用仓库变量 `CLOUDFLARE_ACCOUNT_ID` 和仓库密钥 `CLOUDFLARE_API_TOKEN`（仅目标账户的 Workers Scripts 编辑权限）。配置后，`main` 推送通过验证时发布。可在 Actions 手动运行 Validate registry 重新发布 `main`。
 
 ## 目录中的插件
 
@@ -14,8 +20,8 @@
 | `remaining-time` | Remaining Time | 1.0.0 | — | `playback` | 在侧边栏页面和播放页小组件中显示当前曲目及后续队列的剩余时间，并可在命令面板中播报。 |
 | `kugou` | 酷狗音乐 | 1.0.1 | `kugou` | `network`, `playback` | 接入酷狗音乐公开搜索与免费音频播放。 |
 | `qqmusic` | QQ 音乐 | 1.0.1 | `qqmusic` | `network`, `playback` | 接入 QQ 音乐公开搜索、音频解析与歌词服务。 |
-| `bilibili` | 哔哩哔哩 | 1.0.1 | `bilibili` | `network`, `playback` | 接入哔哩哔哩公开视频搜索、BV 号解析与 DASH 音频流播放。 |
-| `netease` | 网易云音乐 | 1.1.2 | `netease` | `network`, `playback`, `storage` | 接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。 |
+| `bilibili` | 哔哩哔哩 | 1.1.0 | `bilibili` | `network`, `playback`, `storage` | 接入哔哩哔哩扫码登录、视频搜索、BV 号解析与 DASH 音频流播放。 |
+| `netease` | 网易云音乐 | 1.1.3 | `netease` | `network`, `playback`, `storage` | 接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。 |
 
 `remaining-time` 只读取播放器状态，不访问网络、不发送通知、不保存任何数据。
 
@@ -24,7 +30,7 @@
 1. 找到 Mixyun 的 `settings.json`（通常在 Mixyun 数据目录下；可通过“设置 › 通用 › 高级 › 设置文件”或命令面板中的“Open the settings file”打开）。在顶层加入或修改：
 
    ```json
-   "registryUrl": "https://raw.githubusercontent.com/Shizuku11451/mixyun-plugins/main/registry.json"
+   "registryUrl": "https://mixyun-market.shizuku11451.workers.dev/registry.json"
    ```
 
    Mixyun 运行时保存文件会自动应用；也可以在启动前修改。`registryUrl` 必须是 HTTPS 地址。
