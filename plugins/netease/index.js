@@ -510,6 +510,19 @@ async function roam(tag) {
   return tracks.slice(0, 100);
 }
 
+// NetEase interleaves structured credits with LRC lines. They have their
+// own timestamps and must not enter the untimed lyrics or translation map.
+function isCreditLine(text) {
+  if (!text.startsWith("{")) return false;
+  try {
+    const record = JSON.parse(text);
+    return Number.isFinite(record.t) && Array.isArray(record.c) &&
+      record.c.some(part => part && typeof part.tx === "string");
+  } catch {
+    return false;
+  }
+}
+
 function parseLRC(lrcText, transText) {
   const parseTimed = (raw) => {
     const map = new Map();
@@ -532,6 +545,7 @@ function parseLRC(lrcText, transText) {
         rest = rest.slice(m[0].length);
       }
       const text = rest.trim();
+      if (isCreditLine(text)) continue;
       if (tags.length > 0) {
         hasTime = true;
         if (!text) continue;
