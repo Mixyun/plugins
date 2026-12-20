@@ -109,3 +109,21 @@ test("kugou plugin registers source, searches and resolves playback", async () =
     globalThis.fetch = origFetch;
   }
 });
+
+test("roam skips paywalled tracks but keeps playable songs with nonzero PayType", async (t) => {
+  const { api, registered } = makeMockAPI();
+  activate(api);
+  const source = registered.sources[0];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(new URL(url).searchParams.get("pagesize"));
+    const lists = [10, 8, 0].map((privilege, i) => ({
+      SongName: `Song ${i}`, FileHash: String(i).repeat(32), Privilege: privilege, PayType: privilege ? 3 : 0,
+    }));
+    return Response.json({ status: 1, data: { lists } });
+  });
+  assert.equal((await source.search("摇滚")).length, 3);
+  assert.deepEqual((await source.roam("摇滚")).map((track) => track.title), ["Song 1", "Song 2"]);
+  assert.deepEqual(await source.roam("liked"), []);
+  assert.deepEqual(requests, ["10", "50"]);
+});

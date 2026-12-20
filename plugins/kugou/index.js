@@ -57,12 +57,12 @@ function upgradeHttps(raw) {
   return u;
 }
 
-async function searchKugou(query) {
+async function searchKugou(query, roam = false) {
   const q = String(query || "").trim();
   if (!q) return [];
   const url =
     `${SEARCH_URL}?keyword=${encodeURIComponent(q)}` +
-    "&page=1&pagesize=10&platform=WebFilter&userid=0&clientver=2000&iscorrection=1&privilege_filter=0&filter=10";
+    `&page=1&pagesize=${roam ? 50 : 10}&platform=WebFilter&userid=0&clientver=2000&iscorrection=1&privilege_filter=0&filter=10`;
   const res = await fetch(url, {
     headers: {
       "User-Agent": USER_AGENT,
@@ -82,6 +82,9 @@ async function searchKugou(query) {
   const tracks = [];
   for (const item of lists) {
     if (!item || typeof item !== "object") continue;
+    // The anonymous playback endpoint accepts privilege 8 even when
+    // PayType is nonzero. Privilege 10 requires payment.
+    if (roam && Number(item.Privilege) === 10) continue;
     const hash = normalizeHash(item.FileHash);
     const title = String(item.SongName || "").trim();
     if (!hash || !title || seen.has(hash)) continue;
@@ -164,7 +167,8 @@ export default function activate(api) {
     id: "kugou",
     name: "酷狗音乐",
     hosts: ["*.kugou.com", "*.kugou.net"],
-    search: searchKugou,
+    search: (query) => searchKugou(query),
+    roam: (tag) => tag === "liked" ? [] : searchKugou(tag, true),
     resolve: resolveKugou,
   });
 
