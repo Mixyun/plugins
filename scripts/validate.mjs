@@ -12,6 +12,7 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const FILE_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
+const SOURCE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PERMISSIONS = new Set(["network", "notifications", "storage", "playback"]);
 const MAX_FILES = 64;
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
@@ -88,6 +89,13 @@ async function checkEntry(kind, entry, folder, seen) {
   }
   if (entry.description !== undefined && typeof entry.description !== "string") {
     fail(`${where}: description must be a string`);
+  }
+  if (
+    entry.source !== undefined &&
+    entry.source !== "" &&
+    (typeof entry.source !== "string" || !SOURCE_RE.test(entry.source))
+  ) {
+    fail(`${where}: source must be lowercase letters, digits and dashes`);
   }
   if (entry.path !== `${folder}/${entry.id}`) {
     fail(`${where}: path must be ${folder}/${entry.id}`);
@@ -174,6 +182,16 @@ async function checkEntry(kind, entry, folder, seen) {
   }
   if ((manifest.description ?? "") !== (entry.description ?? "")) {
     fail(`${where}: ${manifestName} description does not match registry`);
+  }
+  if (
+    manifest.source !== undefined &&
+    manifest.source !== "" &&
+    (typeof manifest.source !== "string" || !SOURCE_RE.test(manifest.source))
+  ) {
+    fail(`${where}: ${manifestName} source must be lowercase letters, digits and dashes`);
+  }
+  if ((manifest.source ?? "") !== (entry.source ?? "")) {
+    fail(`${where}: ${manifestName} source does not match registry`);
   }
   if (manifest.api !== 2 || entry.api !== 2) {
     fail(`${where}: api must be 2 in both registry and ${manifestName}`);

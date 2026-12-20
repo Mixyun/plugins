@@ -28,13 +28,14 @@
       "version": "1.0.1",
       "author": "Shizuku11451",
       "description": "接入酷狗音乐公开搜索与免费音频播放。",
+      "source": "kugou",
       "path": "plugins/kugou",
       "files": [
         "plugin.json",
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "57e2299c4dfa620112bd5315f44202a5a0138d13733c8ed8ed05f9e02ec6a89d",
+        "plugin.json": "5f1e9ba0761555227305554e9239443815d1d0c19c05ba8d6dea6e61cbaa96d6",
         "index.js": "1916bf18f5e7456a2a57a0076cc1eef123d1bd877da3d615abc0642f45f815ab"
       },
       "permissions": [
@@ -49,13 +50,14 @@
       "version": "1.0.1",
       "author": "Shizuku11451",
       "description": "接入 QQ 音乐公开搜索、音频解析与歌词服务。",
+      "source": "qqmusic",
       "path": "plugins/qqmusic",
       "files": [
         "plugin.json",
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "33ffefb6bdaa8c1d895b0e3f049009a6bb94cc28622d3520e390a82007f7a1e3",
+        "plugin.json": "2d40b89c1ea565ae80c0441c4dbcc64c699d9f5d0ad10eebb4602a4f7893b23c",
         "index.js": "3b5accd6012cfdc1515c5fdb595c72c80eb6f0a2c7a937c5947c7546b22bdff7"
       },
       "permissions": [
@@ -70,13 +72,14 @@
       "version": "1.1.0",
       "author": "Shizuku11451",
       "description": "接入哔哩哔哩扫码登录、视频搜索、BV 号解析与 DASH 音频流播放。",
+      "source": "bilibili",
       "path": "plugins/bilibili",
       "files": [
         "plugin.json",
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "6b0508be856051afe731668f7635ad7e2ea8c6ddd61459d795c7786f5c0263d9",
+        "plugin.json": "1a9dc0e14b20d66e6bd23f231ed1589ff4e7d718c12a32f4f5260fefa6171538",
         "index.js": "3e8ff17e53bb90b3bc77cbf3914767c1f981b1adb2d18c1e58b5926120fedac4"
       },
       "permissions": [
@@ -92,13 +95,14 @@
       "version": "1.1.3",
       "author": "Shizuku11451",
       "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。",
+      "source": "netease",
       "path": "plugins/netease",
       "files": [
         "plugin.json",
         "index.js"
       ],
       "checksums": {
-        "plugin.json": "2239929d66c7f070f80422cba2605d2dcb0883498b200c0a426078f4b30385e1",
+        "plugin.json": "ad2b262325f4e46d929ed098b95e3a71ba2b3cfcd2d3ccba44f6e4386f444c8f",
         "index.js": "b6007e2c68c8abb41cf1469c5106946a32c40d68432507add7e7c5192718babc"
       },
       "permissions": [
