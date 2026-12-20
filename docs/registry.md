@@ -21,6 +21,8 @@
 
 文件路径使用 `/` 分隔，每段以字母、数字、下划线或连字符开头，后续还可使用点。使用普通文件，避免绝对路径、`..`、软链接和外部 URL。若用 TypeScript 开发，将编译后的 JavaScript 列入 `files`，测试和开发源码留在发布清单之外。
 
+客户端内置音源图标的素材来源可在[图标映射](https://github.com/Shizuku11451/mixyun/blob/main/cmd/mixyun/market_icons.go)中查看。网易云和哔哩哔哩使用 Simple Icons 图形，QQ 音乐和酷狗使用 App Store 图标（414603431、472208016）。
+
 ## 权限
 
 | 权限 | 使用场景 |
