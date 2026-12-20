@@ -355,3 +355,33 @@ test("netease native slots handle QR login, personal collections and roam", asyn
     globalThis.fetch = origFetch;
   }
 });
+
+test("NetEase structured credits stay out of lyrics and translations", async (t) => {
+  const origFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = origFetch; });
+  const credit = '{"t":0,"c":[{"tx":"作词: "},{"tx":"作者"}]}';
+  const publisher = '{"t":220177,"c":[{"tx":"OP: "},{"tx":"公司"}]}';
+  const data = {
+    code: 200,
+    lrc: { lyric: `${credit}\n[00:00.00]开头\n[00:03.00]下一句\n${publisher}` },
+    tlyric: { lyric: `[00:00.00]${credit}\n[00:03.00]Next` },
+  };
+  globalThis.fetch = async () => jsonResponse(data);
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const track = { id: `pl:netease/netease:${SONG.id}` };
+  const result = await registered.sources[0].lyrics(track);
+  assert.deepEqual(result.lines, [
+    { timeMs: 0, text: "开头" },
+    { timeMs: 3000, text: "下一句", translation: "Next" },
+  ]);
+  data.yrc = { lyric: `${credit}\n[0,500](0,500,0)开头` };
+  data.ytlrc = { lyric: `${publisher}\n[00:03.00]Next` };
+  const timed = await registered.sources[0].lyrics(track);
+  assert.equal(timed.lines[0].translation, undefined);
+  assert.equal(timed.lines[0].words[0].text, "开头");
+  data.yrc = null;
+  data.lrc.lyric = `${credit}\n{合唱}\n普通歌词`;
+  const plain = await registered.sources[0].lyrics(track);
+  assert.deepEqual(plain.lines.map(line => line.text), ["{合唱}", "普通歌词"]);
+});
