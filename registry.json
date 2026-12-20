@@ -58,7 +58,7 @@
       ],
       "checksums": {
         "plugin.json": "6c74f7e5bea731ab9b4fa929dcf2fff8bbf78aa635e4498d727b61e2b00fffc6",
-        "index.js": "c9da45dac02e184e917ee4d2f1c8d16b6cba30b10c0a7253b6089b7d41495013"
+        "index.js": "cc855f21709ac24fb372dc5e1e4f9c27df70e0b24761aca1a2d0920e339bc1cb"
       },
       "permissions": [
         "network",

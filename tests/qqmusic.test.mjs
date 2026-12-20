@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import activate from "../plugins/qqmusic/index.js";
 
 function makeMockAPI() {
   const registered = { sources: [], lyrics: [], sidebar: [], pages: [] };
   const api = {
     storage: new Map(),
+    crypto: { sha256: (value) => createHash("sha256").update(value).digest("hex") },
     sources: {
       register(src) {
         registered.sources.push(src);
@@ -45,12 +47,14 @@ function makeMockAPI() {
 
 test("qqmusic plugin searches, resolves playback and decodes lyrics", async () => {
   const origFetch = globalThis.fetch;
+  let searches = 0;
   const mid = "0039MnYb0qxYhV";
   const lrcB64 = Buffer.from("[00:01.50]故事的小黄花\n[00:05.00]从出生那年就飘着", "utf8").toString("base64");
 
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (body.req && body.req.method === "DoSearchForQQMusicMobile") {
+      searches++;
       return {
         ok: true,
         status: 200,
@@ -139,6 +143,12 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
     const provider = registered.lyrics[0];
     const foreign = await provider.query({ id: "pl:other/other:12345678901234" }, { title: "晴天", artist: "周杰伦" });
     assert.equal(foreign.lines[0].text, lyrics.lines[0].text);
+    const restarted = makeMockAPI();
+    restarted.api.storage = new Map(api.storage);
+    activate(restarted.api);
+    const restored = await restarted.registered.lyrics[0].query({ id: "pl:other/other:12345678901234" }, { title: "晴天", artist: "周杰伦" });
+    assert.equal(restored.lines[0].text, lyrics.lines[0].text);
+    assert.equal(searches, 2);
     assert.equal((await provider.query({ id: `pl:qqmusic/qqmusic:${mid}` }, {})).lines.length, 2);
     cleanup();
   } finally {

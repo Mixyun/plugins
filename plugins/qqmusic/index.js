@@ -582,9 +582,29 @@ export default function activate(api) {
       if (own) return fetchLyricsByMID(own[1]);
       const keyword = [q && q.title, q && q.artist].filter(Boolean).join(" ").trim();
       if (!keyword) return null;
+      // QQ search can be unavailable even when its lyrics endpoint works.
+      // Bound the index to 256 slots and verify the full recording on a hit.
+      const fingerprint = api.crypto.sha256(JSON.stringify([
+        track && track.id, q.title, q.artist, q.album, q.durationMs,
+      ]));
+      const slot = "lyrics-mid-" + fingerprint.slice(0, 2);
+      const cached = await api.storage.get(slot);
+      if (cached && cached.startsWith(fingerprint + ":")) {
+        const lyrics = await fetchLyricsByMID(cached.slice(fingerprint.length + 1));
+        if (lyrics) return lyrics;
+      }
       const songs = await searchQQMusic(keyword);
       if (songs.length === 0) return null;
-      return fetchLyricsByMID(songs[0].id);
+      const mid = songs[0].id;
+      const lyrics = await fetchLyricsByMID(mid);
+      if (lyrics) {
+        try {
+          await api.storage.set(slot, fingerprint + ":" + mid);
+        } catch {
+          // A full plugin store must not discard the lyrics we already have.
+        }
+      }
+      return lyrics;
     },
   });
 
