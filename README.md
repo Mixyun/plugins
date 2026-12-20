@@ -60,7 +60,6 @@ README.md
       "version": "1.0.0",
       "author": "你的名字",
       "description": "一句话说明插件做什么。",
-      "source": "netease",
       "path": "plugins/remaining-time",
       "files": ["plugin.json", "index.js"],
       "checksums": {
@@ -96,7 +95,6 @@ README.md
   "version": "1.0.0",
   "author": "你的名字",
   "description": "一句话说明插件做什么。",
-  "source": "netease",
   "main": "index.js",
   "api": 2,
   "permissions": ["playback"],
