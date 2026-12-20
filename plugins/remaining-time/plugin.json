@@ -1,9 +1,10 @@
 {
   "id": "remaining-time",
   "name": "Remaining Time",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Shizuku11451",
   "description": "在播放页和侧边栏显示当前曲目与队列的剩余时间。",
+  "icon": "icon.png",
   "main": "index.js",
   "api": 2,
   "permissions": [
@@ -11,6 +12,7 @@
   ],
   "files": [
     "plugin.json",
-    "index.js"
+    "index.js",
+    "icon.png"
   ]
 }

@@ -10,7 +10,7 @@
 
 ## Cloudflare 发布配置
 
-[Cloudflare 部署 PR](https://github.com/Shizuku11451/mixyun-plugins/pull/14) 引入 `scripts/build-market.mjs` 和 `wrangler.jsonc`。在包含这两个文件的版本中，维护者可以先生成 `dist/`，核对文件列表后发布。
+仓库中的 `scripts/build-market.mjs` 校验并生成 `dist/`，`wrangler.jsonc` 指定 Cloudflare Workers 静态资源目录。维护者核对文件列表后发布。
 
 ```sh
 node scripts/build-market.mjs
