@@ -410,3 +410,16 @@ test("recording metadata separates song styles, mood labels and language", async
     moods: ["comforting", "longing"],
   });
 });
+
+test("NetEase distinguishes trial playback from full access", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  t.mock.method(globalThis, "fetch", async () => jsonResponse({ code: 200, data: [
+    { id: 1, code: 200, fee: 1, url: "https://music.126.net/full" },
+    { id: 2, code: 200, url: "https://music.126.net/trial", freeTrialInfo: { end: 30 } },
+    { id: 3, code: 403 },
+  ] }));
+  assert.deepEqual(await registered.sources[0].availabilityBatch(["1", "2", "3"]), [
+    { id: "1", state: "playable" }, { id: "2", state: "preview" }, { id: "3", state: "restricted" },
+  ]);
+});
