@@ -423,3 +423,35 @@ test("NetEase distinguishes trial playback from full access", async (t) => {
     { id: "1", state: "playable" }, { id: "2", state: "preview" }, { id: "3", state: "restricted" },
   ]);
 });
+
+test("Bilibili lyrics match the current part by title and duration, not the uploader", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const songs = [
+    { ...SONG, id: 1, name: "呼吸决定", dt: 255000 },
+    { ...SONG, id: 2, name: "Departures〜あなたにおくるアイの歌〜", dt: 95000 },
+  ];
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/cloudsearch/get/web")) return jsonResponse({ code: 200, result: { songs } });
+    assert.ok(url.endsWith("/song/lyric/v1"));
+    requests++;
+    return jsonResponse({ code: 200, lrc: { lyric: "[00:01.00]Matched" } });
+  });
+  const provider = registered.lyrics[0];
+  const track = {
+    id: "pl:bilibili/bilibili:BV1zQq5BeEJm",
+    title: "【阿梓】Departures~あなたにおくるあいの歌~",
+    durationMs: 255000,
+  };
+  const query = { title: track.title, artist: "阿梓从小就很可爱" };
+  assert.equal(await provider.query(track, query), null);
+  assert.equal(requests, 0);
+  songs.push({ ...songs[1], id: 3, dt: 255013 });
+  assert.equal((await provider.query(track, query)).lines[0].text, "Matched");
+  const part = { ...track, id: `${track.id}.42`, title: "合集 — 晴天", durationMs: SONG.dt };
+  assert.equal(await provider.query(part, query), null);
+  songs.push(SONG);
+  assert.equal((await provider.query(part, query)).lines[0].text, "Matched");
+  assert.equal(requests, 2);
+});
