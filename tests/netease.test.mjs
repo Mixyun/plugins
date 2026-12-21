@@ -395,13 +395,14 @@ test("recording metadata separates song styles, mood labels and language", async
     return jsonResponse({ code: 200, data: { blocks: [{
       code: "SONG_PLAY_ABOUT_SONG_BASIC",
       creatives: [
-        { creativeType: "songBizTag", resources: [resource("治愈")] },
+        { creativeType: "songBizTag", resources: ["治愈", "KTV", "治愈", "学习", "思念"].map(resource) },
         { creativeType: "songTag", resources: [resource("摇滚-日系摇滚"), resource("二次元-动漫原声")] },
         { creativeType: "language", uiElement: { textLinks: [{ text: "日语" }] } },
       ],
     }] } });
   });
   assert.deepEqual(await registered.sources[0].metadata("123"), {
-    genres: ["摇滚-日系摇滚", "二次元-动漫原声"], language: "日语", tags: ["治愈"],
+    genres: ["摇滚-日系摇滚", "二次元-动漫原声"], language: "日语", tags: ["治愈", "KTV", "治愈", "学习", "思念"],
+    moods: ["comforting", "longing"],
   });
 });

@@ -391,6 +391,14 @@ async function openPlaylist(id) {
   return p;
 }
 
+// songBizTag mixes moods with activities and editorial labels.
+const moodKeys = new Map([
+  ["平静", "calm"], ["放松", "relaxed"], ["治愈", "comforting"],
+  ["浪漫", "romantic"], ["甜蜜", "sweet"], ["欢快", "upbeat"],
+  ["活力", "energetic"], ["悲伤", "sad"], ["怀旧", "nostalgic"],
+  ["思念", "longing"], ["孤独", "lonely"], ["感动", "moving"],
+]);
+
 async function metadata(id) {
   if (!/^\d+$/.test(id)) return {};
   const r = await callWeapi("/song/play/about/block/page", { songId: id });
@@ -398,9 +406,11 @@ async function metadata(id) {
   const field = (type) => basic?.creatives?.find((c) => c.creativeType === type);
   const names = (type) => (field(type)?.resources || [])
     .map((item) => item.uiElement?.mainTitle?.title).filter(Boolean);
+  const tags = names("songBizTag");
   return {
     genres: names("songTag"),
-    tags: names("songBizTag"),
+    tags,
+    moods: [...new Set(tags.map((tag) => moodKeys.get(tag)).filter(Boolean))],
     language: field("language")?.uiElement?.textLinks?.[0]?.text,
   };
 }
