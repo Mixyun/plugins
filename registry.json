@@ -28,9 +28,9 @@
     {
       "id": "kugou",
       "name": "酷狗音乐",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "author": "Shizuku11451",
-      "description": "接入酷狗音乐公开搜索与免费音频播放。",
+      "description": "接入酷狗音乐公开搜索、免费音频播放与曲风漫游，漫游过滤需付费曲目。",
       "source": "kugou",
       "icon": "icon.jpg",
       "path": "plugins/kugou",
@@ -40,8 +40,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "43a2b0771a3351de8c0babb7b39264eb6e4fb1792faef4edf966ae02683fa79f",
-        "index.js": "ff25d74bebb1f6215e73c72275718bd1c14e48225509644a50c61c3619ecbf75",
+        "plugin.json": "4fb567c58491123741c4e5ed5fa17a7a4e660fae1ab3b6a1e75da8fa89904ff8",
+        "index.js": "0857c61cc7d694cd7815019b9a94d89379c2daa4404d4cb2c487a0be65adf2e5",
         "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
