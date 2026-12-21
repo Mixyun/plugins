@@ -93,7 +93,7 @@
       ],
       "checksums": {
         "plugin.json": "194f444ee267b1709f03fc0baa0c312144d3af250a562535c764619075e833f6",
-        "index.js": "5aa482bded1b4ca23e22b560915c73857d17624c0aaecb7b387f2b00e85e6d4a",
+        "index.js": "ed9db6cdd442161bb3e496c0ef8d59581298bac7cd1b506bff6e29963a635d95",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [

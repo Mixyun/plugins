@@ -267,6 +267,8 @@ test("keyword results use P1 and legacy uploads verify its duration before playb
   const legacy = { id: bvid, durationMs: 22258000 };
   assert.equal((await src.resolve(legacy)).durationMs, undefined);
   assert.equal((await src.resolve({ ...legacy, durationMs: 123000 })).durationMs, timelength);
+  audio.pop(); // Only the redirect and a mislabeled MP4 audio representation remain.
+  assert.equal((await src.resolve(track)).url, audio[0].backupUrl[0]);
   timelength = 90000;
   await assert.rejects(src.resolve(legacy), /不匹配/);
 });

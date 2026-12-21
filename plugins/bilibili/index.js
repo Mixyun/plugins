@@ -327,6 +327,7 @@ function audioURLs(rep) {
 // video/mp4. Probe a small range without sending the account cookie.
 async function chooseAudioURL(urls) {
   if (urls.length === 1) return urls[0];
+  let mp4Fallback;
   for (const url of urls) {
     try {
       const response = await fetch(url, {
@@ -335,13 +336,14 @@ async function chooseAudioURL(urls) {
       });
       if (response.status !== 206) continue;
       const type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      if (type === "video/mp4" && !mp4Fallback) mp4Fallback = url;
       if (!type || type === "application/octet-stream" || type.startsWith("audio/")) return url;
     } catch {
       // Try the next signed URL, including lower bitrates if necessary.
     }
   }
   // Let the host retry and report its precise error if probing failed.
-  return urls[0];
+  return mp4Fallback || urls[0];
 }
 
 async function resolveBilibili(track, options) {
