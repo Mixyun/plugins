@@ -1,7 +1,7 @@
 {
   "id": "qqmusic",
   "name": "QQ 音乐",
-  "version": "1.0.2",
+  "version": "1.1.1",
   "author": "Shizuku11451",
   "description": "接入 QQ 音乐公开搜索、音频解析与歌词服务。",
   "source": "qqmusic",

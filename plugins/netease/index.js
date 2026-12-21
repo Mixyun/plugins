@@ -207,6 +207,10 @@ function toTrack(s) {
     artwork: [],
     url: ORIGIN + "/#/song?id=" + s.id,
   };
+  if (Number(s.publishTime) > 0) {
+    const year = new Date(Number(s.publishTime) + 8 * 3600000).getUTCFullYear();
+    if (year >= 1000 && year <= 9999) t.releaseYear = year;
+  }
   if (al) {
     if (al.name) t.album = { id: String(al.id || ""), name: String(al.name) };
     t.artwork = artwork(al.picUrl);
@@ -385,6 +389,20 @@ async function openPlaylist(id) {
   else p.tracks = toTracks((r.playlist && r.playlist.tracks) || []);
   p.trackCount = p.trackCount || p.tracks.length;
   return p;
+}
+
+async function metadata(id) {
+  if (!/^\d+$/.test(id)) return {};
+  const r = await callWeapi("/song/play/about/block/page", { songId: id });
+  const basic = r.data?.blocks?.find((b) => b.code === "SONG_PLAY_ABOUT_SONG_BASIC");
+  const field = (type) => basic?.creatives?.find((c) => c.creativeType === type);
+  const names = (type) => (field(type)?.resources || [])
+    .map((item) => item.uiElement?.mainTitle?.title).filter(Boolean);
+  return {
+    genres: names("songTag"),
+    tags: names("songBizTag"),
+    language: field("language")?.uiElement?.textLinks?.[0]?.text,
+  };
 }
 
 async function similar(native) {
@@ -778,6 +796,7 @@ export default function activate(pluginAPI) {
     async lyrics(track) {
       return fetchLyrics(nativeID(track));
     },
+    metadata,
     album: openAlbum,
     artist: openArtist,
     playlist: openPlaylist,

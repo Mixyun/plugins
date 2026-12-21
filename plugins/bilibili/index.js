@@ -164,8 +164,10 @@ async function searchBilibili(query) {
       if (!BV_RE.test(bvid) || !title || seen.has(bvid)) continue;
       seen.add(bvid);
       const author = String((v && v.author) || "").trim();
+      const tags = typeof v.tag === "string" ? v.tag.split(",").map((t) => t.trim()).filter(Boolean) : [];
       tracks.push({
         id: bvid,
+        ...(tags.length ? { tags: tags.slice(0, 16) } : {}),
         title,
         artists: author ? [{ name: author }] : [],
         durationMs: parseDurationText(v && v.duration),
