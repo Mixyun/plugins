@@ -221,6 +221,39 @@ async function lookupBV(bvid) {
   });
 }
 
+// The uploader is often a channel, not a performer. Use the seed video's
+// related feed and prefer the newer subcategory over the legacy upload zone.
+const musicCategories = new Set([
+  "MV", "原创音乐", "翻唱", "演奏", "音乐现场", "音乐Live", "VOCALOID", "VOCALOID·UTAU", "电音",
+]);
+
+async function musicRadio(track) {
+  const seed = splitBiliID(String(track?.id || "").replace(/^pl:bilibili\/bilibili:/, ""));
+  if (!seed) return [];
+  const related = await apiGet("web-interface/archive/related", { bvid: seed.bvid });
+  const seen = new Set([seed.bvid]);
+  const tracks = [];
+  for (const video of Array.isArray(related) ? related : []) {
+    if (!video || !musicCategories.has(video.tnamev2 || video.tname)) continue;
+    const { bvid, cid, duration } = video;
+    // Only a single part has a reliable per-song duration in this feed.
+    if (video.videos !== 1 || !(duration >= 60 && duration <= 900)) continue;
+    if (!BV_RE.test(bvid) || seen.has(bvid) || !Number.isSafeInteger(cid) || cid <= 0) continue;
+    const title = stripHighlight(video.title).trim();
+    if (!title) continue;
+    seen.add(bvid);
+    tracks.push({
+      id: `${bvid}.${cid}`,
+      title,
+      artists: video.owner?.name ? [{ name: video.owner.name }] : [],
+      durationMs: duration * 1000,
+      artwork: normalizeArtwork(video.pic),
+      url: `${SITE_URL}video/${bvid}/`,
+    });
+  }
+  return tracks;
+}
+
 async function searchBilibili(query) {
   const q = String(query || "").trim();
   if (!q) return [];
@@ -380,6 +413,7 @@ export default function activate(api) {
     library: { playlists: () => favorites() },
     playlist: favorites,
     search: searchBilibili,
+    radio: musicRadio,
     // Each part needs a separate playurl query. Bound speculative traffic.
     availabilityBatch: (ids) => Promise.all(ids.slice(0, 3).map(async (id) => {
       try {

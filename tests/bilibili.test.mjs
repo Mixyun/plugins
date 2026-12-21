@@ -270,3 +270,27 @@ test("keyword results use P1 and legacy uploads verify its duration before playb
   timelength = 90000;
   await assert.rejects(src.resolve(legacy), /不匹配/);
 });
+
+test("music radio uses the seed BV and skips commentary, clips, duplicates and collections", async (t) => {
+  const { api, registered } = makeMockAPI();
+  activate(api);
+  const seed = "BV1JHLUz4EUy";
+  const song = { bvid: "BV1xx411c7mD", cid: 42, videos: 1, title: "春日影", duration: 254, tname: "综合", tnamev2: "MV", owner: { name: "Band" } };
+  const data = [
+    { ...song, bvid: seed },
+    { ...song, tname: "原创音乐", tnamev2: "乐评盘点" },
+    { ...song, duration: 20 },
+    { ...song, videos: 2 },
+    song, song,
+    { ...song, bvid: "BV1zQq5BeEJm", tname: "翻唱", tnamev2: undefined },
+  ];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const request = new URL(url);
+    assert.equal(request.pathname, "/x/web-interface/archive/related");
+    assert.equal(request.searchParams.get("bvid"), seed);
+    return { ok: true, status: 200, json: async () => ({ code: 0, data }) };
+  });
+  const tracks = await registered.sources[0].radio({ id: `pl:bilibili/bilibili:${seed}.123` });
+  assert.deepEqual(tracks.map(track => track.id), ["BV1xx411c7mD.42", "BV1zQq5BeEJm.42"]);
+  assert.equal(tracks[0].durationMs, 254000);
+});
