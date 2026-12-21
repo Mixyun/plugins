@@ -5,17 +5,20 @@
     {
       "id": "remaining-time",
       "name": "Remaining Time",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "Shizuku11451",
       "description": "在播放页和侧边栏显示当前曲目与队列的剩余时间。",
+      "icon": "icon.png",
       "path": "plugins/remaining-time",
       "files": [
         "plugin.json",
-        "index.js"
+        "index.js",
+        "icon.png"
       ],
       "checksums": {
-        "plugin.json": "4ffd01f8e056fad2c057cdd0def620733faee2d7462dc571381fa22e102133a9",
-        "index.js": "a1f3d80f7e6a79b25441eeb57bb7a71316b787a3c91e9aaeb2de48c512f00ac8"
+        "plugin.json": "b1a8cd8bae4c9fce3c827392fee0d0d4392edd0f7eddba380895741c5551de09",
+        "index.js": "a1f3d80f7e6a79b25441eeb57bb7a71316b787a3c91e9aaeb2de48c512f00ac8",
+        "icon.png": "ad9a557b86eb8fce17013c8f4483fc6ed0918c171adbec5b73508d4c99c8ed8c"
       },
       "permissions": [
         "playback"
@@ -25,18 +28,21 @@
     {
       "id": "kugou",
       "name": "酷狗音乐",
-      "version": "1.0.1",
+      "version": "1.1.1",
       "author": "Shizuku11451",
       "description": "接入酷狗音乐公开搜索与免费音频播放。",
       "source": "kugou",
+      "icon": "icon.jpg",
       "path": "plugins/kugou",
       "files": [
         "plugin.json",
-        "index.js"
+        "index.js",
+        "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "5f1e9ba0761555227305554e9239443815d1d0c19c05ba8d6dea6e61cbaa96d6",
-        "index.js": "1916bf18f5e7456a2a57a0076cc1eef123d1bd877da3d615abc0642f45f815ab"
+        "plugin.json": "43a2b0771a3351de8c0babb7b39264eb6e4fb1792faef4edf966ae02683fa79f",
+        "index.js": "ff25d74bebb1f6215e73c72275718bd1c14e48225509644a50c61c3619ecbf75",
+        "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
         "network",
@@ -47,18 +53,21 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "author": "Shizuku11451",
       "description": "接入 QQ 音乐扫码登录、自建歌单、我喜欢、搜索、音频播放与歌词服务。",
       "source": "qqmusic",
+      "icon": "icon.jpg",
       "path": "plugins/qqmusic",
       "files": [
         "plugin.json",
-        "index.js"
+        "index.js",
+        "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "6c74f7e5bea731ab9b4fa929dcf2fff8bbf78aa635e4498d727b61e2b00fffc6",
-        "index.js": "cc855f21709ac24fb372dc5e1e4f9c27df70e0b24761aca1a2d0920e339bc1cb"
+        "plugin.json": "d8d4ab70d00157d9e27457ecf3642ab4669032f1e9ec37c639a1b6c6c8c462db",
+        "index.js": "e18f81844441d7b25a9450adcb7ca0c750df005774016cdea8fbb614dd1d609c",
+        "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [
         "network",
@@ -70,18 +79,21 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.2.0",
+      "version": "1.2.2",
       "author": "Shizuku11451",
       "description": "接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。",
       "source": "bilibili",
+      "icon": "icon.png",
       "path": "plugins/bilibili",
       "files": [
         "plugin.json",
-        "index.js"
+        "index.js",
+        "icon.png"
       ],
       "checksums": {
-        "plugin.json": "7e141da9c48297762aafe4693feb8e8ead2ff1b2c728aa63da2d27a555a45d23",
-        "index.js": "9ca651b0871fed99a68933f81d4d485c625ad99e9f2360fc612b14bb7842eb05"
+        "plugin.json": "0d5ea2c946987c24f1323b623c4945603a6a9ced2ff3fd1228a2099b212fb7b0",
+        "index.js": "9caa99f9bbfce9fc4560ba5e8da8a93a2788ced05938c0fdb0993b6c317c1669",
+        "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [
         "network",
@@ -93,18 +105,21 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.1.4",
+      "version": "1.1.7",
       "author": "Shizuku11451",
       "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。",
       "source": "netease",
+      "icon": "icon.png",
       "path": "plugins/netease",
       "files": [
         "plugin.json",
-        "index.js"
+        "index.js",
+        "icon.png"
       ],
       "checksums": {
-        "plugin.json": "3bf2b16ce69f86f5a877ed0c28779c68409bb7352335e1c545ce70042674ca1f",
-        "index.js": "677e0374b75ad36a5f389d2183b609269d8c59dd691bf981852126390ad4874b"
+        "plugin.json": "01b0b3d8f302ec2bbe09f03cb18b21af1afe6b8f93cf4537f79063e6dd85bdc2",
+        "index.js": "b71708fff9f5b32bae8d393c51387b7b7d15f98f42370ef623dfef09292a041f",
+        "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [
         "network",

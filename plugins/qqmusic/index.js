@@ -363,6 +363,40 @@ async function postGateway(body, session) {
   return res.json();
 }
 
+function releaseYear(date) {
+  const match = /^([1-9]\d{3})-/.exec(date || "");
+  return match ? Number(match[1]) : undefined;
+}
+
+async function metadataBatch(ids) {
+  const mids = [...new Set(ids.filter(validMID))].slice(0, 5);
+  if (!mids.length) return [];
+  const body = { comm: { uin: 0, format: "json" } };
+  mids.forEach((mid, i) => {
+    body[`req_${i}`] = {
+      module: "music.pf_song_detail_svr",
+      method: "get_song_detail_yqq",
+      param: { song_mid: mid },
+    };
+  });
+  const response = await postGateway(body);
+  if (response.code !== 0) throw new Error("QQ 音乐歌曲详情请求失败");
+  const rows = [];
+  mids.forEach((id, i) => {
+    const row = response[`req_${i}`];
+    const song = row?.data?.track_info;
+    if (row?.code !== 0 || song?.mid !== id) return;
+    const info = row.data.info;
+    rows.push({
+      id,
+      genres: (info?.genre?.content || []).map((g) => g.value).filter(Boolean),
+      language: info?.lan?.content?.[0]?.value,
+      releaseYear: releaseYear(song.time_public),
+    });
+  });
+  return rows;
+}
+
 async function searchQQMusic(query) {
   const q = String(query || "").trim();
   if (!q) return [];
@@ -413,6 +447,7 @@ function toTracks(items) {
       durationMs: durSec > 0 ? Math.round(durSec * 1000) : 0,
       artwork: artworkForAlbumPMID(albumPMID),
     };
+    if (releaseYear(item.time_public)) track.releaseYear = releaseYear(item.time_public);
     if (albumName) {
       track.album = { name: albumName };
     }
@@ -566,6 +601,7 @@ export default function activate(api) {
     library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist() },
     playlist: openPlaylist,
     search: searchQQMusic,
+    metadataBatch,
     resolve: resolveQQMusic,
     async lyrics(track) {
       const idStr = String((track && track.id) || "");

@@ -389,3 +389,24 @@ test("NetEase structured credits stay out of lyrics and translations", async (t)
   const plain = await registered.sources[0].lyrics(track);
   assert.deepEqual(plain.lines.map(line => line.text), ["{合唱}", "普通歌词"]);
 });
+
+test("recording metadata separates song styles, mood labels and language", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.ok(String(url).endsWith("/weapi/song/play/about/block/page"));
+    const resource = (title) => ({ uiElement: { mainTitle: { title } } });
+    return jsonResponse({ code: 200, data: { blocks: [{
+      code: "SONG_PLAY_ABOUT_SONG_BASIC",
+      creatives: [
+        { creativeType: "songBizTag", resources: ["治愈", "KTV", "治愈", "学习", "思念"].map(resource) },
+        { creativeType: "songTag", resources: [resource("摇滚-日系摇滚"), resource("二次元-动漫原声")] },
+        { creativeType: "language", uiElement: { textLinks: [{ text: "日语" }] } },
+      ],
+    }] } });
+  });
+  assert.deepEqual(await registered.sources[0].metadata("123"), {
+    genres: ["摇滚-日系摇滚", "二次元-动漫原声"], language: "日语", tags: ["治愈", "KTV", "治愈", "学习", "思念"],
+    moods: ["comforting", "longing"],
+  });
+});

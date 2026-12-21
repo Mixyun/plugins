@@ -21,8 +21,8 @@ function fixture(t) {
   return dir;
 }
 
-function validate(dir) {
-  return spawnSync(process.execPath, ["scripts/validate.mjs"], {
+function validate(dir, ...args) {
+  return spawnSync(process.execPath, ["scripts/validate.mjs", ...args], {
     cwd: dir,
     encoding: "utf8",
   });
@@ -45,6 +45,39 @@ function syncChecksum(dir, relativeFile) {
   registry.plugins[0].checksums[path.posix.basename(relativeFile)] = digest;
   writeJSON(registryPath, registry);
 }
+
+test("sync adds the example and updates just its entry and checksums", (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, "registry.json");
+  const before = readJSON(file);
+  const id = "hello-mixyun";
+  const plugin = path.join(dir, "plugins", id);
+  cpSync(path.join(root, "examples", id), plugin, { recursive: true });
+  const added = validate(dir, "--sync", id);
+  assert.equal(added.status, 0, added.stderr);
+  const first = readJSON(file).plugins.at(-1);
+  assert.equal(first.path, `plugins/${id}`);
+  const manifest = path.join(plugin, "plugin.json");
+  writeJSON(manifest, { ...readJSON(manifest), version: "1.0.1" });
+  const updated = validate(dir, "--sync", id);
+  assert.equal(updated.status, 0, updated.stderr);
+  const after = readJSON(file);
+  const last = after.plugins.pop();
+  assert.deepEqual(after, before);
+  assert.equal(last.version, "1.0.1");
+  assert.notEqual(first.checksums["plugin.json"], last.checksums["plugin.json"]);
+  assert.equal(validate(dir).status, 0);
+});
+
+test("sync leaves the index intact if validation fails", (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, "registry.json");
+  const before = readFileSync(file);
+  const manifest = path.join(dir, "plugins/netease/plugin.json");
+  writeJSON(manifest, { ...readJSON(manifest), permissions: ["unknown"] });
+  assert.notEqual(validate(dir, "--sync", "netease").status, 0);
+  assert.deepEqual(readFileSync(file), before);
+});
 
 test("accepts the current registry", (t) => {
   const result = validate(fixture(t));
@@ -154,4 +187,21 @@ test("rejects a checksum mismatch", (t) => {
   const result = validate(dir);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /checksums for index\.js is/);
+});
+
+test("plugin icons must be listed images and match the manifest", (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, "registry.json");
+  const registry = readJSON(file);
+  const entry = registry.plugins.find(plugin => plugin.id === "kugou");
+  entry.icon = "index.js";
+  writeJSON(file, registry);
+  const invalid = validate(dir);
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /icon must be a relative/);
+  delete entry.icon;
+  writeJSON(file, registry);
+  const missing = validate(dir);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /icon does not match registry/);
 });
