@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash, randomBytes } from "node:crypto";
 import activate from "../plugins/kugou/index.js";
 
 function makeMockAPI() {
@@ -126,4 +127,35 @@ test("roam skips paywalled tracks but keeps playable songs with nonzero PayType"
   assert.deepEqual((await source.roam("摇滚")).map((track) => track.title), ["Song 1", "Song 2"]);
   assert.deepEqual(await source.roam("liked"), []);
   assert.deepEqual(requests, ["10", "50"]);
+});
+
+test("QR session checks paid recordings and never forwards credentials to audio hosts", async (t) => {
+  const { api, registered } = makeMockAPI();
+  api.storage = new Map();
+  api.crypto = { randomBytes, md5: (text) => createHash("md5").update(text).digest("hex") };
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const id = "A".repeat(32);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const request = new URL(url);
+    if (request.pathname.endsWith("/qrcode")) return Response.json({ data: { qrcode: "demo" } });
+    if (request.pathname.endsWith("/get_userinfo_qrcode")) {
+      return Response.json({ data: { status: 4, userid: 42, token: "test-session", vip_type: 1 } });
+    }
+    if (request.hostname === "gateway.kugou.com") {
+      assert.equal(options.redirect, "manual");
+      assert.equal(request.searchParams.get("token"), "test-session");
+      return Response.json({ status: 1, hash: id, url: ["https://audio.kugou.com/full.mp3"] });
+    }
+    return Response.json({ status: 1, data: { lists: [{ FileHash: id, Privilege: 10, SongName: "Member" }] } });
+  });
+  assert.equal((await source.roam("pop")).length, 0);
+  const { key } = await source.auth.qr.start();
+  assert.equal((await source.auth.qr.poll(key)).status, "signedIn");
+  assert.equal((await source.auth.status()).benefit, "VIP");
+  assert.equal((await source.roam("pop")).length, 1);
+  assert.deepEqual(await source.availabilityBatch([id]), [{ id, state: "playable" }]);
+  assert.deepEqual((await source.resolve({ id })).headers, { Referer: "https://www.kugou.com/" });
+  await source.auth.signOut();
+  assert.deepEqual(await source.availabilityBatch([id]), [{ id, state: "restricted" }]);
 });

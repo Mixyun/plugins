@@ -4,6 +4,111 @@ const KUGOU_REFERER = "https://www.kugou.com/";
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
+let api;
+let pendingQR;
+const restricted = new Set();
+
+function signedQuery(params, web) {
+  const salt = web ? "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt" : "OIlwieks28dk2k092lksi2UIkp";
+  const keys = Object.keys(params).sort();
+  const fields = keys.map((key) => `${key}=${params[key]}`);
+  if (web) fields.sort();
+  const signature = api.crypto.md5(salt + fields.join("") + salt);
+  const query = keys.map((key) => `${key}=${encodeURIComponent(params[key])}`).join("&");
+  return `${query}&signature=${signature}`;
+}
+
+async function qrRequest(path, mid, fields) {
+  const query = signedQuery({
+    mid, srcappid: 2919, plat: 4, dfid: "-", uuid: "-", clientver: 20489,
+    clienttime: Math.floor(Date.now() / 1000), ...fields,
+  }, true);
+  const response = await fetch(`https://login-user.kugou.com/v2/${path}?${query}`, {
+    redirect: "manual", headers: { "User-Agent": USER_AGENT },
+  });
+  if (!response.ok) throw new Error("酷狗登录服务暂时不可用");
+  const result = await response.json();
+  if (!result.data) throw new Error("酷狗登录请求失败");
+  return result.data;
+}
+
+async function startQR() {
+  const mid = Array.from(api.crypto.randomBytes(19), (byte) => String(byte % 100).padStart(2, "0")).join("");
+  const data = await qrRequest("qrcode", mid, {
+    appid: 1001, type: 1, qrcode_txt: "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&",
+  });
+  const key = String(data.qrcode || "");
+  if (!key) throw new Error("酷狗未返回二维码");
+  pendingQR = { key, mid };
+  return { key, url: `https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&qrcode=${encodeURIComponent(key)}` };
+}
+
+async function pollQR(key) {
+  const attempt = pendingQR;
+  if (!attempt || attempt.key !== key) return { status: "expired" };
+  const data = await qrRequest("get_userinfo_qrcode", attempt.mid, { appid: 1005, qrcode: key, dev: "" });
+  if (pendingQR !== attempt) return { status: "expired" };
+  switch (Number(data.status)) {
+    case 1: return { status: "waiting" };
+    case 2: return { status: "confirm" };
+    case 4: {
+      const userid = String(data.userid || "");
+      if (!/^[1-9]\d*$/.test(userid) || typeof data.token !== "string" || !data.token) {
+        throw new Error("酷狗未返回有效账号");
+      }
+      const session = { userid, token: data.token, mid: attempt.mid, name: data.nickname || userid, vip: Number(data.vip_type) > 0 };
+      await api.storage.set("session", JSON.stringify(session));
+      pendingQR = null;
+      return { status: "signedIn" };
+    }
+    default: return { status: "expired" };
+  }
+}
+
+async function getSession() {
+  const raw = await api.storage?.get("session");
+  if (!raw) return null;
+  try {
+    const session = JSON.parse(raw);
+    if (session?.token && session.mid && /^[1-9]\d*$/.test(session.userid)) return session;
+  } catch {}
+  return null;
+}
+
+// Ask the provider for the signed-in user's full stream. Membership alone
+// never grants access to an individual recording.
+async function accountAudio(hash, session) {
+  const { mid, userid, token } = session;
+  const clienttime = Math.floor(Date.now() / 1000);
+  const key = api.crypto.md5(`${hash.toLowerCase()}57ae12eb6890223e355ccfcb74edf70d1005${mid}${userid}`);
+  const query = signedQuery({
+    appid: 1005, clientver: 11430, clienttime, mid, userid, token, dfid: "-", uuid: "-",
+    key, hash: hash.toLowerCase(), cmd: 26, behavior: "play", quality: "128", IsFreePart: 0,
+    pid: 2, pidversion: 3001, version: 11430, album_id: 0, album_audio_id: 0, cdnBackup: 1,
+  }, false);
+  const response = await fetch(`https://gateway.kugou.com/v5/url?${query}`, {
+    redirect: "manual", headers: { "x-router": "trackercdn.kugou.com", mid, clienttime: String(clienttime), dfid: "-", "User-Agent": USER_AGENT },
+  });
+  if (!response.ok) return null;
+  const result = await response.json();
+  if (Number(result.status) !== 1) return null;
+  const row = Array.isArray(result.data) ? result.data[0] : result.data || result;
+  if (!row || (row.hash && normalizeHash(row.hash) !== hash) || Number(row.is_free_part) === 1 || Number(row.is_freepart) === 1) return null;
+  const url = upgradeHttps(Array.isArray(row.url) ? row.url[0] : row.url);
+  if (!url.startsWith("https://")) return null;
+  return { url, mimeType: mimeForExt(row.extName, url), headers: { Referer: KUGOU_REFERER }, durationMs: Number(row.timeLength) * 1000 || undefined };
+}
+
+async function availabilityBatch(ids) {
+  const session = await getSession();
+  if (!session) return ids.filter((id) => restricted.has(id)).map((id) => ({ id, state: "restricted" }));
+  const checks = ids.filter((id) => normalizeHash(id) && restricted.has(id)).slice(0, 3);
+  return Promise.all(checks.map(async (id) => {
+    const audio = await accountAudio(id, session).catch(() => null);
+    return { id, state: audio ? "playable" : "unknown" };
+  }));
+}
+
 function normalizeHash(raw) {
   const s = String(raw || "").trim().toUpperCase();
   return /^[0-9A-F]{32}$/.test(s) ? s : "";
@@ -80,14 +185,21 @@ async function searchKugou(query, roam = false) {
   const lists = data.data && Array.isArray(data.data.lists) ? data.data.lists : [];
   const seen = new Set();
   const tracks = [];
+  const session = await getSession();
   for (const item of lists) {
     if (!item || typeof item !== "object") continue;
     // The anonymous playback endpoint accepts privilege 8 even when
     // PayType is nonzero. Privilege 10 requires payment.
-    if (roam && Number(item.Privilege) === 10) continue;
     const hash = normalizeHash(item.FileHash);
     const title = String(item.SongName || "").trim();
     if (!hash || !title || seen.has(hash)) continue;
+    if (Number(item.Privilege) === 10) {
+      if (restricted.size >= 1024) restricted.delete(restricted.values().next().value);
+      restricted.add(hash);
+      if (roam && !session) continue;
+    } else if (item.Privilege != null) {
+      restricted.delete(hash);
+    }
     seen.add(hash);
     const durSec = Number(item.Duration) || 0;
     const art = artworkURL(item.Image);
@@ -116,6 +228,11 @@ async function resolveKugou(track) {
   if (!hash) {
     throw new Error("无效的酷狗曲目 Hash");
   }
+  const session = await getSession();
+  if (session) {
+    const audio = await accountAudio(hash, session).catch(() => null);
+    if (audio) return { ...audio, trackId: track.id, title: track.title };
+  }
   const url = `${PLAY_URL}?cmd=playInfo&hash=${encodeURIComponent(hash)}`;
   const res = await fetch(url, {
     headers: {
@@ -128,8 +245,8 @@ async function resolveKugou(track) {
     throw new Error(`酷狗播放解析失败 (HTTP ${res.status})`);
   }
   const data = await res.json();
-  if (!data) {
-    throw new Error("酷狗播放返回为空");
+  if (!data || Number(data.is_free_part) === 1 || Number(data.is_freepart) === 1) {
+    throw new Error("酷狗未提供完整音频");
   }
   const reqEcho = data.req_hash ? normalizeHash(data.req_hash) : "";
   const hashEcho = data.hash ? normalizeHash(data.hash) : "";
@@ -164,11 +281,27 @@ async function resolveKugou(track) {
   };
 }
 
-export default function activate(api) {
+export default function activate(host) {
+  api = host;
+  pendingQR = null;
+  restricted.clear();
   const offSource = api.sources.register({
     id: "kugou",
     name: "酷狗音乐",
-    hosts: ["*.kugou.com", "*.kugou.net"],
+    hosts: ["h5.kugou.com", "*.kugou.com", "*.kugou.net"],
+    auth: {
+      status: async () => {
+        const session = await getSession();
+        if (!session) return { signedIn: false };
+        return { signedIn: true, name: session.name, benefit: session.vip ? "VIP" : "" };
+      },
+      signOut: async () => {
+        pendingQR = null;
+        await api.storage.delete("session");
+      },
+      qr: { start: startQR, poll: pollQR },
+    },
+    availabilityBatch,
     search: (query) => searchKugou(query),
     roam: (tag) => tag === "liked" ? [] : searchKugou(tag, true),
     resolve: resolveKugou,

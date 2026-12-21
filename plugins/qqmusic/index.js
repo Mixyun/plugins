@@ -484,6 +484,38 @@ function buildAudioURL(sipList, purl) {
   return base + pathPart.replace(/^\/+/, "");
 }
 
+function isTrial(info) {
+  return Boolean(Number(info?.is_trial) === 1 || /^\/?RS/i.test(info?.purl || ""));
+}
+
+async function availabilityBatch(ids) {
+  const mids = [...new Set(ids.filter(validMID))].slice(0, 60);
+  if (!mids.length) return [];
+  const session = await currentSession();
+  const response = await postGateway({
+    comm: { uin: 0, format: "json" },
+    req_1: {
+      module: "vkey.GetVkeyServer", method: "CgiGetVkey",
+      param: {
+        guid: "10000", songmid: mids, songtype: mids.map(() => 0),
+        uin: session?.uin || "0", loginflag: session ? 1 : 0, platform: "20",
+      },
+    },
+  }, session);
+  const data = response?.req_1?.data;
+  const result = [];
+  for (const info of data?.midurlinfo || []) {
+    const id = info?.songmid;
+    if (!mids.includes(id)) continue;
+    let state = "unknown";
+    if (isTrial(info)) state = "preview";
+    else if (buildAudioURL(data.sip, info.purl)) state = "playable";
+    else if (Number(info.result) === 104003) state = "restricted";
+    result.push({ id, state });
+  }
+  return result;
+}
+
 async function resolveOnce(mid, filename, session) {
   const param = {
     guid: "10000",
@@ -513,7 +545,7 @@ async function resolveOnce(mid, filename, session) {
   const vkeyData = data && data.req_1 && data.req_1.data;
   const infoList = vkeyData && Array.isArray(vkeyData.midurlinfo) ? vkeyData.midurlinfo : [];
   const info = infoList[0] || {};
-  const url = buildAudioURL(vkeyData && vkeyData.sip, info.purl);
+  const url = isTrial(info) || (info.songmid && info.songmid !== mid) ? "" : buildAudioURL(vkeyData && vkeyData.sip, info.purl);
   return {
     url,
     title: detail && (detail.name || detail.title) ? String(detail.name || detail.title).trim() : "",
@@ -602,6 +634,7 @@ export default function activate(api) {
     playlist: openPlaylist,
     search: searchQQMusic,
     metadataBatch,
+    availabilityBatch,
     resolve: resolveQQMusic,
     async lyrics(track) {
       const idStr = String((track && track.id) || "");

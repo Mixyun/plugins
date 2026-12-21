@@ -232,3 +232,19 @@ test("batch metadata uses labeled details and checks each returned MID", async (
     { id, genres: ["Pop"], language: "国语", releaseYear: 2003 },
   ]);
 });
+
+test("QQ availability matches returned MIDs and rejects trial audio", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const ids = ["A".repeat(14), "B".repeat(14)];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body).req_1.param.songmid, ids);
+    return Response.json({ req_1: { data: { midurlinfo: [
+      { songmid: ids[1], purl: "RS02trial.mp3" }, { songmid: ids[0], purl: "M500full.mp3" },
+      { songmid: "other", purl: "other.mp3" },
+    ] } } });
+  });
+  assert.deepEqual(await registered.sources[0].availabilityBatch(ids), [
+    { id: ids[1], state: "preview" }, { id: ids[0], state: "playable" },
+  ]);
+});
