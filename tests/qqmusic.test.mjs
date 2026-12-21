@@ -139,3 +139,22 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
     globalThis.fetch = origFetch;
   }
 });
+
+test("batch metadata uses labeled details and checks each returned MID", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const id = "0039MnYb0qxYhV";
+  const song = { code: 0, data: {
+    track_info: { mid: id, genre: 1, language: 0, time_public: "2003-07-31" },
+    info: { genre: { content: [{ value: "Pop" }] }, lan: { content: [{ value: "国语" }] } },
+  } };
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.req_0.param.song_mid, id);
+    assert.equal(body.req_1.param.song_mid, "001Qu4I30eVFYb");
+    return { ok: true, json: async () => ({ code: 0, req_0: song, req_1: song }) };
+  });
+  assert.deepEqual(await registered.sources[0].metadataBatch([id, id, "001Qu4I30eVFYb"]), [
+    { id, genres: ["Pop"], language: "国语", releaseYear: 2003 },
+  ]);
+});

@@ -28,7 +28,7 @@
     {
       "id": "kugou",
       "name": "酷狗音乐",
-      "version": "1.0.2",
+      "version": "1.1.1",
       "author": "Shizuku11451",
       "description": "接入酷狗音乐公开搜索与免费音频播放。",
       "source": "kugou",
@@ -40,8 +40,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "c940e263fa478902060281810ae95e6189c3d2ee1939657d13aa689df6c8cfc4",
-        "index.js": "1916bf18f5e7456a2a57a0076cc1eef123d1bd877da3d615abc0642f45f815ab",
+        "plugin.json": "43a2b0771a3351de8c0babb7b39264eb6e4fb1792faef4edf966ae02683fa79f",
+        "index.js": "ff25d74bebb1f6215e73c72275718bd1c14e48225509644a50c61c3619ecbf75",
         "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
@@ -53,7 +53,7 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.0.2",
+      "version": "1.1.1",
       "author": "Shizuku11451",
       "description": "接入 QQ 音乐公开搜索、音频解析与歌词服务。",
       "source": "qqmusic",
@@ -65,8 +65,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "58342197519f18a80179ad6d448910c4a5be1a86706b7eefc4dd2e008a50209e",
-        "index.js": "3b5accd6012cfdc1515c5fdb595c72c80eb6f0a2c7a937c5947c7546b22bdff7",
+        "plugin.json": "b308edee2beaa3067917114cc8e26804d74e57e3410b12502d4fd0946d94f902",
+        "index.js": "fcd7dffd56c4a0f683b400fb8c2e90f0b676fd5632ac8811d8c953298bb31eef",
         "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [
@@ -78,7 +78,7 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.1.1",
+      "version": "1.2.1",
       "author": "Shizuku11451",
       "description": "接入哔哩哔哩扫码登录、视频搜索、BV 号解析与 DASH 音频流播放。",
       "source": "bilibili",
@@ -90,8 +90,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "e089fe1827ea7cf3bea6363711536e6e74f4b7198beea4c035592a6f4bc54ffe",
-        "index.js": "3e8ff17e53bb90b3bc77cbf3914767c1f981b1adb2d18c1e58b5926120fedac4",
+        "plugin.json": "b7906b058848c21bf18426d9eafa202dc0b8a2ecc98b4485669e8cccf039f497",
+        "index.js": "91dc49802e60981a3bd6a209f7a9ee35fb8a79286977b4e2638f57013a461a95",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [
@@ -104,7 +104,7 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.1.4",
+      "version": "1.1.6",
       "author": "Shizuku11451",
       "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。",
       "source": "netease",
@@ -116,8 +116,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "55a462fcb841f4b3982f7408221d867acdb9653e7e7324f2d9abe73cfa68c4ce",
-        "index.js": "b6007e2c68c8abb41cf1469c5106946a32c40d68432507add7e7c5192718babc",
+        "plugin.json": "798003a7ae751d05403b0929bce92e054f89839c43a4b9e2a0a2fd358885544a",
+        "index.js": "41d8cd6a2f60705df4bbf3eced64134f4945f0144c4ce0ba6d46313bc037d71e",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [
