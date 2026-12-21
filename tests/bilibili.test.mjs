@@ -202,3 +202,25 @@ test("favorites keep folder order, filter unavailable videos and reject account 
   switchAccount = true;
   await assert.rejects(source.playlist(lists[0].id), /切换/);
 });
+
+test("mirrorhw prefers a same-quality alternative and remains usable alone", async (t) => {
+  const primary = "https://upos-sz-mirrorhw.bilivideo.com/high.m4s";
+  const backup = "https://upos-sz-mirrorhwb.bilivideo.com/high.m4s?token=example";
+  const audio = {
+    codecs: "mp4a.40.2",
+    bandwidth: 187743,
+    baseUrl: primary,
+    backup_url: [primary, "https://example.org/path.bilivideo.com/high.m4s", backup],
+  };
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    json: async () => ({ code: 0, data: { dash: { audio: [audio] } } }),
+  }));
+  const { api, registered } = makeMockAPI();
+  activate(api);
+  const src = registered.sources[0];
+  const track = { id: "pl:bilibili/bilibili:BV1zQq5BeEJm.34798701411" };
+  assert.equal((await src.resolve(track)).url, backup);
+  audio.backup_url = [];
+  assert.equal((await src.resolve(track)).url, primary);
+});
