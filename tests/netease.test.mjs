@@ -385,7 +385,7 @@ test("NetEase structured credits stay out of lyrics and translations", async (t)
   assert.equal(timed.lines[0].translation, undefined);
   assert.equal(timed.lines[0].words[0].text, "开头");
   data.yrc = null;
-  data.lrc.lyric = `${credit}\n{合唱}\n普通歌词`;
+  data.lrc.lyric = `${credit}\n{"c":[{"tx":"作词: "},{"tx":"无"}]}\n{合唱}\n普通歌词`;
   const plain = await registered.sources[0].lyrics(track);
   assert.deepEqual(plain.lines.map(line => line.text), ["{合唱}", "普通歌词"]);
 });
@@ -422,4 +422,36 @@ test("NetEase distinguishes trial playback from full access", async (t) => {
   assert.deepEqual(await registered.sources[0].availabilityBatch(["1", "2", "3"]), [
     { id: "1", state: "playable" }, { id: "2", state: "preview" }, { id: "3", state: "restricted" },
   ]);
+});
+
+test("Bilibili lyrics match the current part by title and duration, not the uploader", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const songs = [
+    { ...SONG, id: 1, name: "呼吸决定", dt: 255000 },
+    { ...SONG, id: 2, name: "Departures〜あなたにおくるアイの歌〜", dt: 95000 },
+  ];
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/cloudsearch/get/web")) return jsonResponse({ code: 200, result: { songs } });
+    assert.ok(url.endsWith("/song/lyric/v1"));
+    requests++;
+    return jsonResponse({ code: 200, lrc: { lyric: "[00:01.00]Matched" } });
+  });
+  const provider = registered.lyrics[0];
+  const track = {
+    id: "pl:bilibili/bilibili:BV1zQq5BeEJm",
+    title: "【阿梓】Departures~あなたにおくるあいの歌~",
+    durationMs: 255000,
+  };
+  const query = { title: track.title, artist: "阿梓从小就很可爱" };
+  assert.equal(await provider.query(track, query), null);
+  assert.equal(requests, 0);
+  songs.push({ ...songs[1], id: 3, dt: 255013 });
+  assert.equal((await provider.query(track, query)).lines[0].text, "Matched");
+  const part = { ...track, id: `${track.id}.42`, title: "合集 — 晴天", durationMs: SONG.dt };
+  assert.equal(await provider.query(part, query), null);
+  songs.push(SONG);
+  assert.equal((await provider.query(part, query)).lines[0].text, "Matched");
+  assert.equal(requests, 2);
 });

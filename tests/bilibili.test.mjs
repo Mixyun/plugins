@@ -212,10 +212,13 @@ test("mirrorhw prefers a same-quality alternative and remains usable alone", asy
     baseUrl: primary,
     backup_url: [primary, "https://example.org/path.bilivideo.com/high.m4s", backup],
   };
-  t.mock.method(globalThis, "fetch", async () => ({
-    ok: true,
-    json: async () => ({ code: 0, data: { dash: { audio: [audio] } } }),
-  }));
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (url.includes("player/playurl")) return { ok: true, json: async () => ({ code: 0, data: { dash: { audio: [audio] } } }) };
+    assert.equal(opts.headers.Cookie, undefined);
+    assert.equal(opts.redirect, "manual");
+    assert.equal(opts.headers.Range, "bytes=0-31");
+    return { status: url === primary ? 302 : 206, headers: { get: () => "audio/mp4" } };
+  });
   const { api, registered } = makeMockAPI();
   activate(api);
   const src = registered.sources[0];
@@ -223,4 +226,47 @@ test("mirrorhw prefers a same-quality alternative and remains usable alone", asy
   assert.equal((await src.resolve(track)).url, backup);
   audio.backup_url = [];
   assert.equal((await src.resolve(track)).url, primary);
+});
+
+test("keyword results use P1 and legacy uploads verify its duration before playback", async (t) => {
+  const bvid = "BV19P4y1P75w";
+  const pages = [{ cid: 491779332, part: "黑色幽默", duration: 271 }, { cid: 42, duration: 21987 }];
+  const direct = "https://upos-sz-mirrorcos.bilivideo.com/medium.m4s";
+  const audio = [
+    { codecs: "mp4a.40.2", bandwidth: 192000, baseUrl: "https://upos-sz-mirrorhwo1.bilivideo.com/high.m4s",
+      backupUrl: ["https://badtype.bilivideo.com/high.m4s"] },
+    { codecs: "mp4a.40.2", bandwidth: 96000, baseUrl: direct },
+  ];
+  let timelength = 270372;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    let data;
+    if (url.includes("mirrorhwo1")) return { status: 302 };
+    if (url.includes("badtype")) return { status: 206, headers: { get: () => "video/mp4" } };
+    if (url === direct) return { status: 206, headers: { get: () => "application/octet-stream" } };
+    if (url.includes("search/all")) {
+      data = { result: [{ result_type: "video", data: [{ bvid, title: "合集", duration: "370:58" }] }] };
+    } else if (url.includes("player/pagelist")) data = pages;
+    else if (url.includes("web-interface/view")) data = { bvid, duration: 22258, pages };
+    else {
+      assert.equal(new URL(url).searchParams.get("cid"), "491779332");
+      data = { timelength, dash: { audio } };
+    }
+    return { ok: true, json: async () => ({ code: 0, data }) };
+  });
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const src = registered.sources[0];
+  const [track] = await src.search("阿梓");
+  assert.equal(track.id, `${bvid}.491779332`);
+  assert.equal(track.durationMs, 271000);
+  assert.equal(track.title, "合集 — 黑色幽默");
+  assert.equal((await src.search(bvid)).length, 2);
+  const stream = await src.resolve(track);
+  assert.equal(stream.url, direct);
+  assert.equal(stream.durationMs, timelength);
+  const legacy = { id: bvid, durationMs: 22258000 };
+  assert.equal((await src.resolve(legacy)).durationMs, undefined);
+  assert.equal((await src.resolve({ ...legacy, durationMs: 123000 })).durationMs, timelength);
+  timelength = 90000;
+  await assert.rejects(src.resolve(legacy), /不匹配/);
 });

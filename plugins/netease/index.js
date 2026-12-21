@@ -544,7 +544,7 @@ function isCreditLine(text) {
   if (!text.startsWith("{")) return false;
   try {
     const record = JSON.parse(text);
-    return Number.isFinite(record.t) && Array.isArray(record.c) &&
+    return Array.isArray(record?.c) &&
       record.c.some(part => part && typeof part.tx === "string");
   } catch {
     return false;
@@ -815,6 +815,42 @@ async function pollQR(key) {
   }
 }
 
+// Bilibili names parts as "upload — part" and credits the uploader.
+// Search the song title without the channel label or uploader name.
+function biliSongTitle(track, q) {
+  let title = track.title || q.title || "";
+  if (/\.\d+$/.test(track.id)) {
+    const split = title.indexOf(" — ");
+    if (split >= 0) title = title.slice(split + 3);
+  }
+  return title.replace(/^(?:\s*【[^】]+】)+\s*/, "").replace(/[~～〜]+/g, " ").trim();
+}
+
+function songKey(title) {
+  return title.toLowerCase().replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 96))
+    .replace(/[\s~～〜・.,，。!！?？'’“”「」《》\-]+/g, "");
+}
+
+async function biliLyrics(track, q) {
+  const title = biliSongTitle(track, q);
+  const key = songKey(title);
+  if (!key) return null;
+  const duration = track.durationMs || q.durationMs;
+  const songs = await searchSongs(title);
+  const matches = songs.filter(song => {
+    if (songKey(song.title) !== key) return false;
+    return !duration || (song.durationMs > 0 && Math.abs(song.durationMs - duration) <= 10000);
+  });
+  if (duration) {
+    matches.sort((a, b) => Math.abs(a.durationMs - duration) - Math.abs(b.durationMs - duration));
+  }
+  for (const song of matches.slice(0, 2)) {
+    const result = await fetchLyrics(nativeID(song));
+    if (result && !result.instrumental) return result;
+  }
+  return null;
+}
+
 export default function activate(pluginAPI) {
   api = pluginAPI;
   deviceId = randomDeviceId();
@@ -853,6 +889,7 @@ export default function activate(pluginAPI) {
         const lyrics = await fetchLyrics(own[1]);
         if (lyrics) return lyrics;
       }
+      if (track?.id?.startsWith("pl:bilibili/bilibili:")) return biliLyrics(track, q || {});
       const keyword = [q && q.title, q && q.artist].filter(Boolean).join(" ").trim();
       if (!keyword) return null;
       const tracks = await searchSongs(keyword);

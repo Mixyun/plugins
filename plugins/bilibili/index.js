@@ -251,30 +251,64 @@ async function searchBilibili(query) {
       });
     }
   }
+  // Keyword search reports the duration of the whole upload. Keep one
+  // result per video, pointing to P1. A BV search still lists every part.
+  for (let i = 0; i < tracks.length; i += 4) {
+    await Promise.all(tracks.slice(i, i + 4).map(async (track) => {
+      let pages;
+      try {
+        pages = await apiGet("player/pagelist", { bvid: track.id });
+      } catch {
+        // The resolver can still verify the upload and its first part.
+        return;
+      }
+      if (!Array.isArray(pages) || pages.length < 2) return;
+      const first = pages[0];
+      if (!first?.cid) return;
+      track.id += `.${first.cid}`;
+      track.title += ` — ${stripHighlight(first.part || "P1")}`;
+      track.durationMs = (Number(first.duration) || 0) * 1000;
+    }));
+  }
   return tracks;
 }
 
-function pickAudioURL(rep) {
+function audioURLs(rep) {
   const candidates = [
     rep && rep.baseUrl,
     rep && rep.base_url,
     ...((rep && Array.isArray(rep.backupUrl) ? rep.backupUrl : []) || []),
     ...((rep && Array.isArray(rep.backup_url) ? rep.backup_url : []) || []),
   ];
-  let fallback = "";
+  const urls = [];
   for (const raw of candidates) {
     const url = String(raw || "").trim();
-    const match = /^https:\/\/([a-z0-9.-]+)\.(?:bilivideo\.com|bilivideo\.cn|mountaintoys\.cn)\//i.exec(url);
-    if (!match) continue;
-    // mirrorhw can redirect outside the declared CDN hosts. Prefer another
-    // signed URL for this same representation, keeping the original as a last resort.
-    if (/^upos-[a-z0-9-]+-mirrorhw$/i.test(match[1])) {
-      if (!fallback) fallback = url;
-      continue;
+    if (/^https:\/\/[a-z0-9.-]+\.(?:bilivideo\.com|bilivideo\.cn|mountaintoys\.cn)\//i.test(url)) {
+      urls.push(url);
     }
-    return url;
   }
-  return fallback;
+  return urls;
+}
+
+// Some signed DASH URLs redirect to undeclared hosts or label audio as
+// video/mp4. Probe a small range without sending the account cookie.
+async function chooseAudioURL(urls) {
+  if (urls.length === 1) return urls[0];
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, {
+        headers: { Referer: SITE_URL, "User-Agent": USER_AGENT, Range: "bytes=0-31" },
+        redirect: "manual",
+      });
+      if (response.status !== 206) continue;
+      const type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      if (!type || type === "application/octet-stream" || type.startsWith("audio/")) return url;
+    } catch {
+      // Try the next signed URL, including lower bitrates if necessary.
+    }
+  }
+  // Let the host retry and report its precise error if probing failed.
+  return urls[0];
 }
 
 async function resolveBilibili(track, options) {
@@ -285,9 +319,16 @@ async function resolveBilibili(track, options) {
     throw new Error("无效的哔哩哔哩视频 ID");
   }
   let { bvid, cid } = parsed;
+  let firstPartDuration = 0;
   if (!cid) {
     const view = await apiGet("web-interface/view", { bvid });
-    cid = view && Array.isArray(view.pages) && view.pages[0] ? Number(view.pages[0].cid) : Number(view && view.cid);
+    const pages = view?.pages;
+    cid = Number(pages?.[0]?.cid || view?.cid);
+    // Old queue entries and favorites can carry the full upload duration.
+    if (view?.bvid === bvid && pages?.length > 1 && track.durationMs > 0 &&
+        track.durationMs === Number(view.duration) * 1000) {
+      firstPartDuration = Number(pages[0].duration) * 1000;
+    }
   }
   if (!cid) {
     throw new Error("无法获取视频分 P 信息");
@@ -300,26 +341,27 @@ async function resolveBilibili(track, options) {
   }
   const reps = data && data.dash && Array.isArray(data.dash.audio) ? data.dash.audio : [];
   const saver = Boolean(options && options.quality === "saver");
-  let chosen = null;
-  for (const r of reps) {
-    if (!r || r.codecs !== "mp4a.40.2" || !(Number(r.bandwidth) > 0)) continue;
-    const url = pickAudioURL(r);
-    if (!url) continue;
-    if (!chosen || (saver ? r.bandwidth < chosen.bandwidth : r.bandwidth > chosen.bandwidth)) {
-      chosen = { url, bandwidth: Number(r.bandwidth) };
-    }
-  }
-  if (!chosen) {
+  const candidates = reps
+    .filter(r => r?.codecs === "mp4a.40.2" && Number(r.bandwidth) > 0)
+    .sort((a, b) => saver ? a.bandwidth - b.bandwidth : b.bandwidth - a.bandwidth)
+    .flatMap(audioURLs);
+  const urls = [...new Set(candidates)];
+  if (!urls.length) {
     throw new Error("哔哩哔哩暂无可播放的音频流");
   }
+  const url = options?.availabilityOnly ? urls[0] : await chooseAudioURL(urls);
   const durMs = Number(data && data.timelength) || 0;
+  if (firstPartDuration > 0 && (!durMs || Math.abs(durMs - firstPartDuration) > 3000)) {
+    throw new Error("哔哩哔哩返回的音频时长与第一分 P 不匹配");
+  }
   return {
-    url: chosen.url,
+    url,
     mimeType: "audio/mp4",
     headers: { Referer: SITE_URL, "User-Agent": USER_AGENT },
     trackId: idStr,
     title: (track && track.title) || undefined,
-    durationMs: durMs > 0 ? durMs : undefined,
+    // An aggregate queue duration cannot describe this individual stream.
+    durationMs: firstPartDuration > 0 ? undefined : durMs || undefined,
   };
 }
 
@@ -341,7 +383,7 @@ export default function activate(api) {
     // Each part needs a separate playurl query. Bound speculative traffic.
     availabilityBatch: (ids) => Promise.all(ids.slice(0, 3).map(async (id) => {
       try {
-        const audio = await resolveBilibili({ id });
+        const audio = await resolveBilibili({ id }, { availabilityOnly: true });
         return { id, state: audio.durationMs > 0 ? "playable" : "unknown" };
       } catch (error) {
         if (error.preview) return { id, state: "preview" };
