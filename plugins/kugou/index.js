@@ -99,6 +99,8 @@ async function searchKugou(query, roam = false) {
       durationMs: durSec > 0 ? Math.round(durSec * 1000) : 0,
       artwork: art ? [{ url: art, width: 480, height: 480 }] : [],
     };
+    const published = /^([1-9]\d{3})-/.exec(item.PublishDate || "");
+    if (published) track.releaseYear = Number(published[1]);
     if (albumName) {
       track.album = { name: albumName };
     }
