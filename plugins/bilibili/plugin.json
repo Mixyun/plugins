@@ -1,9 +1,9 @@
 {
   "id": "bilibili",
   "name": "哔哩哔哩",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "author": "Shizuku11451",
-  "description": "接入哔哩哔哩扫码登录、视频搜索、BV 号解析与 DASH 音频流播放。",
+  "description": "接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。",
   "source": "bilibili",
   "icon": "icon.png",
   "main": "index.js",

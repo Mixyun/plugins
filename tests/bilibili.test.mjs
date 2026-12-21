@@ -170,3 +170,35 @@ test("native QR login keeps the session for Bilibili API requests until sign-out
   await auth.signOut();
   assert.equal((await auth.status()).signedIn, false);
 });
+
+test("favorites keep folder order, filter unavailable videos and reject account changes", async (t) => {
+  const { api, registered } = makeMockAPI();
+  activate(api);
+  const source = registered.sources[0];
+  assert.deepEqual(await source.library.playlists(), []);
+  api.storage.set("session", "one");
+  const video = { type: 2, title: "Live", bvid: "BV1xx411c7mD", duration: 25, cover: "//i0.hdslb.com/live.jpg" };
+  let switchAccount = false;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.headers.Cookie, "SESSDATA=one");
+    const page = Number(new URL(url).searchParams.get("pn"));
+    let data;
+    if (url.endsWith("/nav")) data = { isLogin: true, mid: 42, uname: "Listener" };
+    else if (url.includes("folder/created/list")) {
+      data = { list: [{ id: page === 3 ? 9 : 8, title: "Music" }], has_more: page < 3 };
+    } else {
+      assert.match(url, /media_id=8/);
+      data = { info: { id: 8, title: "Music" }, medias: [video, { ...video, attr: 1, bvid: "BV1xx411c7mE" }], has_more: page < 2 };
+      if (switchAccount) api.storage.set("session", "two");
+    }
+    return { ok: true, json: async () => ({ code: 0, data }) };
+  });
+  const lists = await source.library.playlists();
+  assert.deepEqual(lists.map((p) => p.id), ["fav.42.8", "fav.42.9"]);
+  const detail = await source.playlist(lists[0].id);
+  assert.deepEqual(detail.tracks.map((track) => track.id), [video.bvid]);
+  assert.equal(detail.artwork[0].url, "https://i0.hdslb.com/live.jpg");
+  await assert.rejects(source.playlist("fav.43.8"), /账号/);
+  switchAccount = true;
+  await assert.rejects(source.playlist(lists[0].id), /切换/);
+});

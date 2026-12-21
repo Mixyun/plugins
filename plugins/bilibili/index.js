@@ -74,8 +74,7 @@ async function apiGet(path, params) {
   return data;
 }
 
-async function account() {
-  const session = await storage.get("session");
+async function profile(session) {
   if (!session) return { signedIn: false };
   const { data } = await requestJSON(API_BASE + "web-interface/nav", session);
   if (!data.isLogin) return { signedIn: false };
@@ -85,6 +84,80 @@ async function account() {
     name: data.uname || "",
     avatar: String(data.face || "").replace(/^http:/, "https:"),
   };
+}
+
+async function account() {
+  return profile(await storage.get("session"));
+}
+
+function folderSummary(folder, me) {
+  return {
+    id: `fav.${me.id}.${folder.id}`,
+    title: stripHighlight(folder.title),
+    owner: me.name,
+    mine: true,
+    artwork: normalizeArtwork(folder.cover),
+    trackCount: Number(folder.media_count) || 0,
+    tracks: [],
+  };
+}
+
+async function favorites(id) {
+  const session = await storage.get("session");
+  const me = await profile(session);
+  if (!me.signedIn && id === undefined) return [];
+  const match = /^fav\.([1-9]\d*)\.([1-9]\d*)$/.exec(id);
+  if (!me.signedIn || (id !== undefined && (!match || match[1] !== me.id))) {
+    throw new Error("请使用收藏夹所属的哔哩哔哩账号登录");
+  }
+  const endpoint = match ? "resource/list" : "folder/created/list";
+  const query = match ? `media_id=${match[2]}&platform=web&order=mtime` : `up_mid=${me.id}&type=2`;
+  const items = new Map();
+  let folder;
+  let repeats = 0;
+  for (let page = 1; page <= (match ? 250 : 50); page++) {
+    const url = `${API_BASE}v3/fav/${endpoint}?${query}&ps=20&pn=${page}`;
+    const { data } = await requestJSON(url, session);
+    if (session !== await storage.get("session")) throw new Error("哔哩哔哩账号已切换");
+    const before = items.size;
+    if (match) {
+      const info = data.info;
+      if (!info || String(info.id) !== match[2] || (info.upper && String(info.upper.mid) !== me.id)) {
+        throw new Error("哔哩哔哩收藏夹信息不匹配");
+      }
+      folder = folderSummary(info, me);
+      for (const video of data.medias || []) {
+        if (!video || video.type !== 2 || (video.attr & 1) || !BV_RE.test(video.bvid)) continue;
+        const title = stripHighlight(video.title);
+        if (!title || items.has(video.bvid)) continue;
+        items.set(video.bvid, {
+          id: video.bvid, title,
+          artists: video.upper && video.upper.name ? [{ name: video.upper.name }] : [],
+          artwork: normalizeArtwork(video.cover),
+          durationMs: (Number(video.duration) || 0) * 1000,
+          url: `${SITE_URL}video/${video.bvid}/`,
+        });
+      }
+    } else {
+      for (const entry of data.list || []) {
+        if (!entry || !/^[1-9]\d*$/.test(entry.id)) continue;
+        const previous = items.get(String(entry.id));
+        if (!previous) items.set(String(entry.id), folderSummary(entry, me));
+        else if (!previous.artwork.length) previous.artwork = normalizeArtwork(entry.cover);
+      }
+    }
+    if (!data.has_more) {
+      const result = Array.from(items.values());
+      if (!match) return result;
+      folder.tracks = result;
+      folder.trackCount = result.length;
+      if (!folder.artwork.length && result.length) folder.artwork = result[0].artwork;
+      return folder;
+    }
+    repeats = items.size === before ? repeats + 1 : 0;
+    if (!match && repeats >= 2) break;
+  }
+  throw new Error("哔哩哔哩收藏夹分页异常或超过曲库上限");
 }
 
 async function startQR() {
@@ -249,6 +322,8 @@ export default function activate(api) {
       signOut: () => storage.delete("session"),
       qr: { start: startQR, poll: pollQR },
     },
+    library: { playlists: () => favorites() },
+    playlist: favorites,
     search: searchBilibili,
     resolve: resolveBilibili,
   });
