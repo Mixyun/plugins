@@ -119,14 +119,18 @@ test("roam skips paywalled tracks but keeps playable songs with nonzero PayType"
   t.mock.method(globalThis, "fetch", async (url) => {
     requests.push(new URL(url).searchParams.get("pagesize"));
     const lists = [10, 8, 0].map((privilege, i) => ({
-      SongName: `Song ${i}`, FileHash: String(i).repeat(32), Privilege: privilege, PayType: privilege ? 3 : 0,
+      SingerName: "Band", SongName: `Song ${i}`, FileHash: String(i).repeat(32), Privilege: privilege, PayType: privilege ? 3 : 0,
     }));
     return Response.json({ status: 1, data: { lists } });
   });
   assert.equal((await source.search("摇滚")).length, 3);
   assert.deepEqual((await source.roam("摇滚")).map((track) => track.title), ["Song 1", "Song 2"]);
   assert.deepEqual(await source.roam("liked"), []);
-  assert.deepEqual(requests, ["10", "50"]);
+  const seed = { id: `pl:kugou/kugou:${"1".repeat(32)}`, artists: [{ name: "Band" }] };
+  assert.deepEqual((await source.radio(seed)).map(track => track.title), ["Song 2"]);
+  assert.deepEqual(await source.radio({ artists: [{ name: "Another" }] }), []);
+  assert.deepEqual(await source.radio({}), []);
+  assert.deepEqual(requests, ["10", "50", "50", "50"]);
 });
 
 test("QR session checks paid recordings and never forwards credentials to audio hosts", async (t) => {

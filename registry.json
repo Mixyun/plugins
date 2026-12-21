@@ -28,7 +28,7 @@
     {
       "id": "kugou",
       "name": "酷狗音乐",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "author": "Shizuku11451",
       "description": "接入酷狗音乐扫码登录、搜索、按账号权限播放与漫游。",
       "source": "kugou",
@@ -40,8 +40,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "f7e24fe5efa9649d932ed4b5c0a1f9d609eebc1101ee2478fa816ba9e2a02981",
-        "index.js": "21ff56daab556784e67d790e46c8c2008f3e80af4101193ee1f5e0183e38379a",
+        "plugin.json": "95de8d7c95623e788a0012fa666c109200292e50bfee7e6a5618b2e7ff3fe76e",
+        "index.js": "29a7ebf7e7ae5a97b564aeb32f5f50b006a0f0f5aec1ea1d8f4c2ef538196405",
         "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
