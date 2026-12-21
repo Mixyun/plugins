@@ -303,6 +303,14 @@ export default function activate(host) {
     },
     availabilityBatch,
     search: (query) => searchKugou(query),
+    async radio(track) {
+      const artist = track?.artists?.[0]?.name?.trim();
+      if (!artist) return [];
+      const seed = normalizeHash(String(track.id || "").split(":").pop());
+      const songs = await searchKugou(artist, true);
+      return songs.filter(song => song.id !== seed &&
+        song.artists.some(singer => singer.name.toLowerCase() === artist.toLowerCase()));
+    },
     roam: (tag) => tag === "liked" ? [] : searchKugou(tag, true),
     resolve: resolveKugou,
   });
