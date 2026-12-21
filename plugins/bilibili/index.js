@@ -259,14 +259,20 @@ function pickAudioURL(rep) {
     ...((rep && Array.isArray(rep.backupUrl) ? rep.backupUrl : []) || []),
     ...((rep && Array.isArray(rep.backup_url) ? rep.backup_url : []) || []),
   ];
+  let fallback = "";
   for (const raw of candidates) {
-    const u = String(raw || "").trim();
-    if (!u.startsWith("https://")) continue;
-    if (u.includes(".bilivideo.com/") || u.includes(".bilivideo.cn/") || u.includes(".mountaintoys.cn/")) {
-      return u;
+    const url = String(raw || "").trim();
+    const match = /^https:\/\/([a-z0-9.-]+)\.(?:bilivideo\.com|bilivideo\.cn|mountaintoys\.cn)\//i.exec(url);
+    if (!match) continue;
+    // mirrorhw can redirect outside the declared CDN hosts. Prefer another
+    // signed URL for this same representation, keeping the original as a last resort.
+    if (/^upos-[a-z0-9-]+-mirrorhw$/i.test(match[1])) {
+      if (!fallback) fallback = url;
+      continue;
     }
+    return url;
   }
-  return "";
+  return fallback;
 }
 
 async function resolveBilibili(track, options) {
