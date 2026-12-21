@@ -385,7 +385,7 @@ test("NetEase structured credits stay out of lyrics and translations", async (t)
   assert.equal(timed.lines[0].translation, undefined);
   assert.equal(timed.lines[0].words[0].text, "开头");
   data.yrc = null;
-  data.lrc.lyric = `${credit}\n{合唱}\n普通歌词`;
+  data.lrc.lyric = `${credit}\n{"c":[{"tx":"作词: "},{"tx":"无"}]}\n{合唱}\n普通歌词`;
   const plain = await registered.sources[0].lyrics(track);
   assert.deepEqual(plain.lines.map(line => line.text), ["{合唱}", "普通歌词"]);
 });

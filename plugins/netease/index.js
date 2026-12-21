@@ -544,7 +544,7 @@ function isCreditLine(text) {
   if (!text.startsWith("{")) return false;
   try {
     const record = JSON.parse(text);
-    return Number.isFinite(record.t) && Array.isArray(record.c) &&
+    return Array.isArray(record?.c) &&
       record.c.some(part => part && typeof part.tx === "string");
   } catch {
     return false;
