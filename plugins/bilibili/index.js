@@ -60,7 +60,9 @@ async function requestJSON(url, session) {
   const payload = await res.json();
   if (!payload || payload.code !== 0) {
     if (payload && payload.code === -101 && url === API_BASE + "web-interface/nav") return { data: { isLogin: false } };
-    throw new Error((payload && payload.message) || "哔哩哔哩接口返回异常");
+    const error = new Error((payload && payload.message) || "哔哩哔哩接口返回异常");
+    error.code = payload?.code;
+    throw error;
   }
   return { data: payload.data, headers: res.headers };
 }
@@ -291,6 +293,11 @@ async function resolveBilibili(track, options) {
     throw new Error("无法获取视频分 P 信息");
   }
   const data = await apiGet("player/playurl", { bvid, cid, fnval: 16 });
+  if (Number(data?.is_preview) === 1) {
+    const error = new Error("哔哩哔哩仅提供试看");
+    error.preview = true;
+    throw error;
+  }
   const reps = data && data.dash && Array.isArray(data.dash.audio) ? data.dash.audio : [];
   const saver = Boolean(options && options.quality === "saver");
   let chosen = null;
@@ -331,6 +338,18 @@ export default function activate(api) {
     library: { playlists: () => favorites() },
     playlist: favorites,
     search: searchBilibili,
+    // Each part needs a separate playurl query. Bound speculative traffic.
+    availabilityBatch: (ids) => Promise.all(ids.slice(0, 3).map(async (id) => {
+      try {
+        const audio = await resolveBilibili({ id });
+        return { id, state: audio.durationMs > 0 ? "playable" : "unknown" };
+      } catch (error) {
+        if (error.preview) return { id, state: "preview" };
+        if (error.code === -404) return { id, state: "unavailable" };
+        if (error.code === -403) return { id, state: "restricted" };
+        return { id, state: "unknown" };
+      }
+    })),
     resolve: resolveBilibili,
   });
 

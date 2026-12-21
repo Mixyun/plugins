@@ -676,6 +676,29 @@ function mimeFor(type) {
   }
 }
 
+async function availabilityBatch(ids) {
+  const requested = [...new Set(ids.filter((id) => /^\d+$/.test(id)))].slice(0, 60);
+  if (!requested.length) return [];
+  const { json } = await postEapi("/song/enhance/player/url/v1", {
+    ids: `[${requested.join(",")}]`, level: "standard", encodeType: "flac",
+  });
+  if (Number(json.code) !== 200) return [];
+  const result = [];
+  for (const row of json.data || []) {
+    const id = String(row?.id);
+    if (!requested.includes(id)) continue;
+    let state = "unknown";
+    if (row.freeTrialInfo && String(row.freeTrialInfo) !== "null") state = "preview";
+    else if (row.code === 404) state = "unavailable";
+    else if (row.code === 403) state = "restricted";
+    else if ([0, 200].includes(row.code) && /^https?:\/\//i.test(row.url)) {
+      state = row.fee === 0 ? "free" : "playable";
+    }
+    result.push({ id, state });
+  }
+  return result;
+}
+
 async function songAudio(native, level) {
   const r = await postEapi("/song/enhance/player/url/v1", { ids: "[" + native + "]", level, encodeType: "flac" });
   const json = r.json;
@@ -807,6 +830,7 @@ export default function activate(pluginAPI) {
       return fetchLyrics(nativeID(track));
     },
     metadata,
+    availabilityBatch,
     album: openAlbum,
     artist: openArtist,
     playlist: openPlaylist,

@@ -1,6 +1,6 @@
 # Mixyun 插件市场
 
-给 [Mixyun](https://github.com/Shizuku11451/mixyun) 添加音乐来源、歌词和播放工具。可以只安装自己常用的插件，之后在设置里单独启用或停用。
+给 [Mixyun](https://github.com/Mixyun/mixyun) 添加音乐来源、歌词和播放工具。可以只安装自己常用的插件，之后在设置里单独启用或停用。
 
 [安装与更新](#安装与更新) · [切换订阅源](#切换订阅源) · [开发插件](CONTRIBUTING.md) · [市场索引](registry.json)
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | [网易云音乐](plugins/netease/) | 搜索、歌词、歌单、相似歌曲和扫码登录 | 在「设置 → 账户」登录后，打开音乐库查看个人歌单 |
 | [QQ 音乐](plugins/qqmusic/) | 搜索歌曲、播放音频、查看歌词、扫码登录、访问自建歌单和我喜欢 | 搜索歌曲，播放后打开歌词面板 |
-| [酷狗音乐](plugins/kugou/) | 搜索歌曲、播放免费音频、漫游过滤付费曲目 | 在搜索结果中选择酷狗音乐 |
+| [酷狗音乐](plugins/kugou/) | 搜索歌曲、扫码登录、按账号权限播放与漫游 | 在「设置 → 账户」用酷狗音乐扫码登录 |
 | [哔哩哔哩](plugins/bilibili/) | 搜索视频、解析 BV 号、播放视频音频、扫码登录、查看个人收藏夹 | 在搜索框粘贴 BV 号，选择要听的分 P |
 
 **播放工具** · [Remaining Time](plugins/remaining-time/) 在播放页和侧边栏显示当前歌曲与队列的剩余时间。也可以在命令面板运行 `Remaining time: announce`。
@@ -37,7 +37,7 @@ https://mixyun-market.shizuku11451.workers.dev/registry.json
 
 | 想做的事 | 从这里开始 |
 | --- | --- |
-| 反馈播放、登录或歌词问题 | [提交问题](https://github.com/Shizuku11451/mixyun-plugins/issues/new)，附插件版本、系统、复现步骤和公开歌曲或视频 ID |
+| 反馈播放、登录或歌词问题 | [提交问题](https://github.com/Mixyun/plugins/issues/new)，附插件版本、系统、复现步骤和公开歌曲或视频 ID |
 | 写第一个插件 | [开发与投稿](CONTRIBUTING.md) · [可运行示例](examples/hello-mixyun/) |
 | 给插件添加文件、权限或音源标识 | [插件清单与索引规范](docs/registry.md) |
 | 更新市场、检查线上文件 | [发布与验证](docs/publishing.md) |

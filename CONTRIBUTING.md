@@ -21,7 +21,7 @@
 | 扫码登录与视频分 P | [哔哩哔哩](plugins/bilibili/index.js) | [登录状态](tests/bilibili.test.mjs) |
 | 个人歌单、逐字歌词和漫游 | [网易云音乐](plugins/netease/index.js) | [账户与歌词](tests/netease.test.mjs) |
 
-更多接口见 [Mixyun 插件 API](https://github.com/Shizuku11451/mixyun/blob/main/docs/plugins.md) 和 [SDK 类型定义](https://github.com/Shizuku11451/mixyun/blob/main/sdk/index.d.ts)。
+更多接口见 [Mixyun 插件 API](https://github.com/Mixyun/mixyun/blob/main/docs/plugins.md) 和 [SDK 类型定义](https://github.com/Mixyun/mixyun/blob/main/sdk/index.d.ts)。
 
 ## 新增插件
 
