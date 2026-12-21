@@ -6,7 +6,7 @@
 
 在「设置 → 插件 → 社区插件市场」确认远程市场已开启。点击「验证」可先检查地址，点击「使用此注册表」才会切换。浏览器直接打开订阅地址时，正常结果是一份包含 `version`、`themes` 和 `plugins` 的 JSON 文件。
 
-如果 Cloudflare 在当前网络下无法访问，可验证 [GitHub 原始索引](https://raw.githubusercontent.com/Shizuku11451/mixyun-plugins/main/registry.json)。两个地址的发布时间可能不同，比较对应插件的 `version` 和 `checksums` 即可确认。
+如果 Cloudflare 在当前网络下无法访问，可验证 [GitHub 原始索引](https://raw.githubusercontent.com/Mixyun/plugins/main/registry.json)。两个地址的发布时间可能不同，比较对应插件的 `version` 和 `checksums` 即可确认。
 
 ### 更新时提示来自其他市场
 
