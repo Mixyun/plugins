@@ -455,3 +455,26 @@ test("Bilibili lyrics match the current part by title and duration, not the uplo
   assert.equal((await provider.query(part, query)).lines[0].text, "Matched");
   assert.equal(requests, 2);
 });
+
+test("Bilibili official MV credits retain the recording version and artist", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const track = {
+    id: "pl:bilibili/bilibili:BV1zQq5BeEJm",
+    title: "【Official Music Video】春日影(MyGO!!!!! ver.) / MyGO!!!!!【原创歌曲】",
+    durationMs: 260000,
+  };
+  const songs = [
+    { ...SONG, id: 1, name: "春日影", ar: [{ name: "CRYCHIC" }], dt: 257840 },
+    { ...SONG, id: 2, name: "春日影 (MyGO!!!!! ver.)", ar: [{ name: "Cover" }], dt: 260000 },
+  ];
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/cloudsearch/get/web")) return jsonResponse({ code: 200, result: { songs } });
+    assert.ok(url.endsWith("/song/lyric/v1"));
+    return jsonResponse({ code: 200, lrc: { lyric: "[00:01.00]Matched" } });
+  });
+  const provider = registered.lyrics[0];
+  assert.equal(await provider.query(track, {}), null);
+  songs.push({ ...songs[1], id: 3, ar: [{ name: "MyGO!!!!!" }], dt: 256613 });
+  assert.equal((await provider.query(track, {})).lines[0].text, "Matched");
+});

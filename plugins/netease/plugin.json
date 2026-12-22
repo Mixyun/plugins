@@ -1,7 +1,7 @@
 {
   "id": "netease",
   "name": "网易云音乐",
-  "version": "1.1.10",
+  "version": "1.1.11",
   "author": "Shizuku11451",
   "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。",
   "source": "netease",
