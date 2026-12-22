@@ -296,3 +296,30 @@ test("music radio uses the seed BV and skips commentary, clips, duplicates and c
   assert.deepEqual(tracks.map(track => track.id), ["BV1xx411c7mD.42", "BV1zQq5BeEJm.42"]);
   assert.equal(tracks[0].durationMs, 254000);
 });
+
+test("DASH keeps the requested bitrate when the CDN labels MP4 audio as video", async (t) => {
+  const low = "https://upos-sz.bilivideo.com/low.m4s";
+  const high = "https://upos-sz.bilivideo.com/high.m4s";
+  const audio = [
+    { codecs: "mp4a.40.2", bandwidth: 96000, baseUrl: low },
+    { codecs: "mp4a.40.2", bandwidth: 192000, baseUrl: high },
+  ];
+  let labelled = low;
+  let header = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]);
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.includes("player/playurl")) return { ok: true, json: async () => ({ code: 0, data: { dash: { audio } } }) };
+    if (url === labelled) return { status: 206, headers: { get: () => "video/mp4" }, arrayBuffer: async () => header.buffer };
+    return { status: 206, headers: { get: () => "application/octet-stream" } };
+  });
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const track = { id: "pl:bilibili/bilibili:BV1zQq5BeEJm.34798701411" };
+  assert.equal((await source.resolve(track, { quality: "saver" })).url, low);
+  labelled = high;
+  assert.equal((await source.resolve(track)).url, high);
+  header = header.slice(0, 8);
+  assert.equal((await source.resolve(track)).url, low);
+  header = new Uint8Array(32);
+  assert.equal((await source.resolve(track)).url, low);
+});

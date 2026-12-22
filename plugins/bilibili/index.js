@@ -336,10 +336,16 @@ async function chooseAudioURL(urls) {
       });
       if (response.status !== 206) continue;
       const type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-      if (type === "video/mp4" && !mp4Fallback) mp4Fallback = url;
+      // The host accepts DASH audio labelled video/mp4 with an MP4 header.
+      // Check it in quality order before trying a different representation.
+      if (type === "video/mp4") {
+        if (!mp4Fallback) mp4Fallback = url;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(4, 8)) === "ftyp") return url;
+      }
       if (!type || type === "application/octet-stream" || type.startsWith("audio/")) return url;
     } catch {
-      // Try the next signed URL, including lower bitrates if necessary.
+      // Try the next signed URL, including other bitrates if necessary.
     }
   }
   // Let the host retry and report its precise error if probing failed.
