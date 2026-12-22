@@ -80,7 +80,7 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.2.6",
+      "version": "1.2.7",
       "author": "Shizuku11451",
       "description": "接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。",
       "source": "bilibili",
@@ -92,8 +92,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "194f444ee267b1709f03fc0baa0c312144d3af250a562535c764619075e833f6",
-        "index.js": "ed9db6cdd442161bb3e496c0ef8d59581298bac7cd1b506bff6e29963a635d95",
+        "plugin.json": "b5be43c745d98349d35eb09bb15605a3621929608736c60de7a7052e06e7230b",
+        "index.js": "b929efa58354e4d243d6b39ef492ce8a61efa3f8c61fbbeda528bb2fbbf2991a",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [
