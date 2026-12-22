@@ -384,9 +384,14 @@ async function resolveBilibili(track, options) {
   const saver = Boolean(options && options.quality === "saver");
   const candidates = reps
     .filter(r => r?.codecs === "mp4a.40.2" && Number(r.bandwidth) > 0)
-    .sort((a, b) => saver ? a.bandwidth - b.bandwidth : b.bandwidth - a.bandwidth)
-    .flatMap(audioURLs);
-  const urls = [...new Set(candidates)];
+    .sort((a, b) => saver ? a.bandwidth - b.bandwidth : b.bandwidth - a.bandwidth);
+  const rates = new Map();
+  for (const rep of candidates) {
+    for (const url of audioURLs(rep)) {
+      if (!rates.has(url)) rates.set(url, Math.round(rep.bandwidth / 1000));
+    }
+  }
+  const urls = [...rates.keys()];
   if (!urls.length) {
     throw new Error("哔哩哔哩暂无可播放的音频流");
   }
@@ -398,6 +403,7 @@ async function resolveBilibili(track, options) {
   return {
     url,
     mimeType: "audio/mp4",
+    qualityReport: { kbps: rates.get(url) },
     headers: { Referer: SITE_URL, "User-Agent": USER_AGENT },
     trackId: idStr,
     title: (track && track.title) || undefined,

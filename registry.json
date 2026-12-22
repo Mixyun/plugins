@@ -80,7 +80,7 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.2.7",
+      "version": "1.2.8",
       "author": "Shizuku11451",
       "description": "接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。",
       "source": "bilibili",
@@ -92,8 +92,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "b5be43c745d98349d35eb09bb15605a3621929608736c60de7a7052e06e7230b",
-        "index.js": "b929efa58354e4d243d6b39ef492ce8a61efa3f8c61fbbeda528bb2fbbf2991a",
+        "plugin.json": "76f92e72a5c0edf4264be3969187e686e0214a9f4454bc94791d6f0fd628a1f6",
+        "index.js": "e048b2cc07decc266721fb127490cf3e813bd25243f04ec4576c28f8d7519f94",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [
@@ -106,7 +106,7 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.1.11",
+      "version": "1.1.12",
       "author": "Shizuku11451",
       "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游与扫码登录。",
       "source": "netease",
@@ -118,8 +118,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "8a14555020e12f982922a57ce652917d9d4a89f2dd4603cacc5983ae33ac1ca6",
-        "index.js": "8e6036f8af46552eeee20e750c67d440fb258c88c46aececcea3d878ebdb54d5",
+        "plugin.json": "7a7690919eab98c83a3a54d4fd6974f542695961f9aae16fbef579293024bbd5",
+        "index.js": "68b4342f9c2c3e077bb72f2f4cb71fadf941e2efcd90cb6ac2c4190cf3cd259b",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [

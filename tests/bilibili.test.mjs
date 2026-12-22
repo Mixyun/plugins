@@ -122,10 +122,12 @@ test("bilibili plugin searches videos and resolves DASH audio with Referer", asy
     const best = await src.resolve({ id: `pl:bilibili/bilibili:${bvid}`, title: "晴天 Live" }, { quality: "best" });
     assert.equal(best.url, "https://upos-sz.bilivideo.com/high.m4s");
     assert.equal(best.mimeType, "audio/mp4");
+    assert.equal(best.qualityReport.kbps, 192);
     assert.equal(best.headers.Referer, "https://www.bilibili.com/");
 
     const saver = await src.resolve({ id: `pl:bilibili/bilibili:${bvid}`, title: "晴天 Live" }, { quality: "saver" });
     assert.equal(saver.url, "https://upos-sz.bilivideo.com/low.m4s");
+    assert.equal(saver.qualityReport.kbps, 64);
 
     cleanup();
   } finally {
@@ -263,6 +265,7 @@ test("keyword results use P1 and legacy uploads verify its duration before playb
   assert.equal((await src.search(bvid)).length, 2);
   const stream = await src.resolve(track);
   assert.equal(stream.url, direct);
+  assert.deepEqual(stream.qualityReport, { kbps: 96 });
   assert.equal(stream.durationMs, timelength);
   const legacy = { id: bvid, durationMs: 22258000 };
   assert.equal((await src.resolve(legacy)).durationMs, undefined);
