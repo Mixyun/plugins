@@ -67,7 +67,7 @@
       ],
       "checksums": {
         "plugin.json": "e48a6d874acc818e7eff0b343f6736e59bc2054d2e8b8f36b8a00ffb608ce850",
-        "index.js": "0f1c23aff8b89089643cf1e60dac1a966038ebef78ed7635addaefb7fc7d9e6b",
+        "index.js": "de2c701dbf03ea8731cbfeed8ba0f7fa5ec42f341ddb58d5ab7725f5915f2688",
         "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [
@@ -119,7 +119,7 @@
       ],
       "checksums": {
         "plugin.json": "6b985884357071a1fdfd0acb74e6294a056d8489f467f7cb1bc7463a78365ccd",
-        "index.js": "fae1e875eefc8a9ae2a37324c873a793878de1d7ea6d111955095a51a698db93",
+        "index.js": "8b313ace33c4d45fa269eeea8b134c6381750b497a87e42a9890b278d52dcf21",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [

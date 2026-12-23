@@ -854,12 +854,16 @@ async function biliLyrics(track, q) {
   if (!key) return null;
   const duration = track.durationMs || q.durationMs;
   const songs = await searchSongs(artist ? `${title} ${artist}` : title);
-  const matches = songs.filter(song => {
+  let matches = q.rankSongs ? q.rankSongs(songs).map(i => songs[i]) : songs.filter(song => {
     if (songKey(song.title) !== key) return false;
     if (artist && !song.artists.some(ref => songKey(ref.name) === songKey(artist))) return false;
     return !duration || (song.durationMs > 0 && Math.abs(song.durationMs - duration) <= 10000);
   });
-  if (duration) {
+  if (q.rankSongs && !matches.length && artist) {
+    const more = await searchSongs(title);
+    matches = q.rankSongs(more).map(i => more[i]);
+  }
+  if (duration && !q.rankSongs) {
     matches.sort((a, b) => Math.abs(a.durationMs - duration) - Math.abs(b.durationMs - duration));
   }
   for (const song of matches.slice(0, 2)) {

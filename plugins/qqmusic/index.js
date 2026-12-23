@@ -655,7 +655,7 @@ export default function activate(api) {
       // Bound the index to 256 slots and verify the full recording on a hit.
       const fingerprint = api.crypto.sha256(JSON.stringify([
         track && track.id, q.title, q.artist, q.album, q.durationMs,
-        ...(q.parsedTitle ? ["parsed"] : []),
+        ...(q.parsedTitle ? [q.rankSongs ? "ranked" : "parsed"] : []),
       ]));
       const slot = "lyrics-mid-" + fingerprint.slice(0, 2);
       const cached = await api.storage.get(slot);
@@ -664,9 +664,14 @@ export default function activate(api) {
         if (lyrics) return lyrics;
       }
       const songs = await searchQQMusic(keyword);
-      if (songs.length === 0) return null;
       let selected = songs[0];
-      if (q.parsedTitle) {
+      if (q.rankSongs) {
+        selected = songs[q.rankSongs(songs)[0]];
+        if (!selected && q.artist) {
+          const more = await searchQQMusic(q.title);
+          selected = more[q.rankSongs(more)[0]];
+        }
+      } else if (q.parsedTitle) {
         const key = text => String(text || "").toLowerCase().replace(/[\s《》「」!！,.，。?？'’]+/g, "");
         const matches = songs.filter(song => key(song.title) === key(q.title) &&
           (!q.artist || song.artists.some(a => key(a.name) === key(q.artist))) &&
@@ -675,6 +680,7 @@ export default function activate(api) {
         if (q.durationMs) matches.sort((a, b) => Math.abs(a.durationMs - q.durationMs) - Math.abs(b.durationMs - q.durationMs));
         selected = matches[0];
       }
+      if (!selected) return null;
       const mid = selected.id;
       const lyrics = await fetchLyricsByMID(mid);
       if (lyrics) {

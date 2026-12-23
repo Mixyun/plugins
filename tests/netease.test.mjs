@@ -460,6 +460,13 @@ test("Bilibili lyrics match the current part by title and duration, not the uplo
   const parsed = { parsedTitle: true, title: "晴天", artist: "周杰伦" };
   assert.equal((await provider.query({ ...part, title: "P03 周杰伦-晴天 歌词版" }, parsed)).lines[0].text, "Matched");
   assert.equal(await provider.query(part, { ...parsed, artist: "另一位歌手" }), null);
+  let ranked = 0;
+  const rankedQuery = { ...parsed, rankSongs(rows) {
+    ranked++;
+    return ranked === 1 ? [] : [rows.findIndex(song => song.title === "晴天")];
+  } };
+  assert.equal((await provider.query(part, rankedQuery)).lines[0].text, "Matched");
+  assert.equal(ranked, 2);
 });
 
 test("Bilibili official MV credits retain the recording version and artist", async (t) => {

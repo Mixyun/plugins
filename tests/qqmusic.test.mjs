@@ -155,6 +155,13 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
     assert.equal(await provider.query(video, { ...parsed, title: "晴天 (Live)" }), null);
     assert.equal(await provider.query(video, { ...parsed, durationMs: 120000 }), null);
     assert.equal(await provider.query(video, { ...parsed, artist: "另一位歌手" }), null);
+    let ranked = 0;
+    const rankedQuery = { ...parsed, rankSongs(rows) {
+      assert.equal(rows[0].title, "晴天");
+      return ++ranked === 1 ? [] : [0];
+    } };
+    assert.equal((await provider.query(video, rankedQuery)).lines[0].text, "故事的小黄花");
+    assert.equal(ranked, 2);
     assert.equal((await provider.query({ id: `pl:qqmusic/qqmusic:${mid}` }, {})).lines.length, 2);
     cleanup();
   } finally {
