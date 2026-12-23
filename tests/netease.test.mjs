@@ -220,6 +220,7 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
     const audio = await src.resolve({ id: `pl:netease/netease:${SONG.id}`, title: "晴天", durationMs: SONG.dt }, { quality: "best" });
     assert.equal(audio.url, "https://m7.music.126.net/audio.flac");
     assert.equal(audio.mimeType, "audio/flac");
+    assert.deepEqual(audio.qualityReport, { tier: "hires", kbps: 999 });
     assert.equal(audio.trackId, `pl:netease/netease:${SONG.id}`);
 
     const lyrics = await src.lyrics({ id: `pl:netease/netease:${SONG.id}` });

@@ -718,7 +718,8 @@ async function songAudio(native, level) {
   if (!url) throw new Error("unavailable");
   let typ = String(d.type || d.encodeType || "").trim().toLowerCase();
   if (!mimeFor(typ)) throw new Error("unknown-audio-format");
-  let actual = String(d.level || "").trim().toLowerCase();
+  const reported = String(d.level || "").trim().toLowerCase();
+  let actual = reported;
   if (!actual) {
     if (typ === "flac") actual = "lossless";
     else if (d.br >= 320000) actual = "exhigh";
@@ -727,7 +728,7 @@ async function songAudio(native, level) {
   }
   if (!LEVEL_RANK[actual]) throw new Error("unknown-audio-level");
   if ((actual === "lossless" || actual === "hires") && typ !== "flac") throw new Error("unavailable");
-  return { url, mimeType: mimeFor(typ), level: actual, bitrate: Number(d.br) || 0, size: Number(d.size) || 0, expiresIn: Number(d.expi) || 1200 };
+  return { url, mimeType: mimeFor(typ), level: actual, reported, bitrate: Number(d.br) || 0, size: Number(d.size) || 0, expiresIn: Number(d.expi) || 1200 };
 }
 
 async function resolveTrack(track, options) {
@@ -749,7 +750,7 @@ async function resolveTrack(track, options) {
         lastErr = err;
         continue;
       }
-      if (best) return best;
+      if (best) break;
       throw err;
     }
     const rank = LEVEL_RANK[au.level] || 0;
@@ -761,8 +762,12 @@ async function resolveTrack(track, options) {
     if (i + 1 === levels.length || rank >= nextRank) break;
   }
   if (!best) throw lastErr || new Error("网易云音乐暂无可播放的音频流");
+  // The ranking fallback above may infer a level. Only report explicit metadata.
+  const tier = { standard: "standard", higher: "high", exhigh: "high", lossless: "lossless", hires: "hires" }[best.reported];
+  const kbps = Math.round(best.bitrate / 1000);
   return {
     url: best.url,
+    qualityReport: { tier, kbps: kbps > 0 ? kbps : undefined },
     mimeType: best.mimeType,
     trackId: track.id,
     title: track.title,
