@@ -149,6 +149,12 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
     const restored = await restarted.registered.lyrics[0].query({ id: "pl:other/other:12345678901234" }, { title: "晴天", artist: "周杰伦" });
     assert.equal(restored.lines[0].text, lyrics.lines[0].text);
     assert.equal(searches, 2);
+    const video = { id: "pl:bilibili/bilibili:BV19P4y1P75w.42" };
+    const parsed = { parsedTitle: true, title: "晴天", artist: "周杰伦", durationMs: 269000 };
+    assert.equal((await provider.query(video, parsed)).lines[0].text, "故事的小黄花");
+    assert.equal(await provider.query(video, { ...parsed, title: "晴天 (Live)" }), null);
+    assert.equal(await provider.query(video, { ...parsed, durationMs: 120000 }), null);
+    assert.equal(await provider.query(video, { ...parsed, artist: "另一位歌手" }), null);
     assert.equal((await provider.query({ id: `pl:qqmusic/qqmusic:${mid}` }, {})).lines.length, 2);
     cleanup();
   } finally {

@@ -823,6 +823,7 @@ async function pollQR(key) {
 // Bilibili names parts as "upload — part" and credits the uploader.
 // Search the song title without the channel label or uploader name.
 function biliSongInfo(track, q) {
+  if (q.parsedTitle && q.title) return { title: q.title, artist: q.artist };
   let title = track.title || q.title || "";
   if (/\.\d+$/.test(track.id)) {
     const split = title.indexOf(" — ");
@@ -833,6 +834,12 @@ function biliSongInfo(track, q) {
   // Keep version labels in the title. Only split explicit official MV credits.
   const credit = official && title.match(/^(.+?)\s+\/\s+([^【]+?)(?:\s*【原创歌曲】)?$/);
   if (credit) return { title: credit[1].trim(), artist: credit[2].trim() };
+  // Older hosts only send the upload title and channel name.
+  title = title.replace(/^(?:P\d+|\d{1,3})[ .、:：_]+/i, "").replace(/【(?:高音质|歌词版|4K|MV)】$/i, "").trim();
+  const quoted = title.match(/^([^《》]*)《([^《》]+)》$/);
+  if (quoted) return { title: quoted[2], artist: quoted[1].replace(/[\s-]+$/, "") };
+  const pair = title.match(/^(.+?)\s+-\s+(.+)$/);
+  if (pair && !/^(live|remix|cover)\b/i.test(pair[2])) return { title: pair[2], artist: pair[1] };
   return { title };
 }
 
@@ -846,7 +853,7 @@ async function biliLyrics(track, q) {
   const key = songKey(title);
   if (!key) return null;
   const duration = track.durationMs || q.durationMs;
-  const songs = await searchSongs(title);
+  const songs = await searchSongs(artist ? `${title} ${artist}` : title);
   const matches = songs.filter(song => {
     if (songKey(song.title) !== key) return false;
     if (artist && !song.artists.some(ref => songKey(ref.name) === songKey(artist))) return false;
