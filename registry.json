@@ -80,9 +80,9 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.2.8",
+      "version": "1.3.0",
       "author": "Shizuku11451",
-      "description": "接入哔哩哔哩扫码登录、个人收藏夹、视频搜索、BV 号解析与 DASH 音频流播放。",
+      "description": "支持扫码登录、个人收藏夹、关键词和 BV 号搜索。单 P 视频作为单曲，多 P 视频在新版 Mixyun 中作为歌单。",
       "source": "bilibili",
       "icon": "icon.png",
       "path": "plugins/bilibili",
@@ -92,8 +92,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "76f92e72a5c0edf4264be3969187e686e0214a9f4454bc94791d6f0fd628a1f6",
-        "index.js": "e048b2cc07decc266721fb127490cf3e813bd25243f04ec4576c28f8d7519f94",
+        "plugin.json": "eb5252b6e58d26e3b529905937ebb9e695da36e8df3278a32e40b74a43fc4344",
+        "index.js": "03a3ab0485dd2e3feffe95eb57d8a6f27fe0df04cf39a906fb24afc4ab1675a4",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [

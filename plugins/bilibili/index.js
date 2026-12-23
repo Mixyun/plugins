@@ -188,37 +188,54 @@ async function pollQR(key) {
   }
 }
 
-async function lookupBV(bvid) {
+function summary(video, count) {
+  return {
+    id: `parts.${video.id}`, title: video.title, owner: video.artists[0]?.name || "",
+    artwork: video.artwork, url: video.url, trackCount: count, tracks: [],
+  };
+}
+
+function partTrack(video, page, index) {
+  const number = Number.isSafeInteger(page.page) && page.page > 0 ? page.page : index + 1;
+  return {
+    ...video, id: `${video.id}.${page.cid}`,
+    title: stripHighlight(page.part) || `P${number}`,
+    durationMs: (Number(page.duration) || 0) * 1000,
+    url: `${video.url}?p=${number}`,
+  };
+}
+
+async function lookupBV(bvid, mode) {
   const data = await apiGet("web-interface/view", { bvid });
-  if (!data || !data.bvid) return [];
+  if (data?.bvid !== bvid) throw new Error("哔哩哔哩视频信息不匹配");
   const author = (data.owner && data.owner.name) || "";
-  const art = normalizeArtwork(data.pic);
-  const pages = Array.isArray(data.pages) && data.pages.length > 0 ? data.pages : null;
-  if (!pages || pages.length === 1) {
-    const cid = pages && pages[0] && pages[0].cid ? pages[0].cid : data.cid;
-    const id = cid ? `${data.bvid}.${cid}` : data.bvid;
-    return [
-      {
-        id,
-        title: stripHighlight(data.title),
-        artists: author ? [{ name: author }] : [],
-        durationMs: (Number(data.duration) || 0) * 1000,
-        artwork: art,
-        url: `${SITE_URL}video/${data.bvid}/`,
-      },
-    ];
+  const video = {
+    id: bvid, title: stripHighlight(data.title) || bvid,
+    artists: author ? [{ name: author }] : [], artwork: normalizeArtwork(data.pic),
+    url: `${SITE_URL}video/${bvid}/`, durationMs: (Number(data.duration) || 0) * 1000,
+  };
+  const pages = Array.isArray(data.pages) ? data.pages : [];
+  if (mode === "summary" && pages.length > 1) {
+    return { tracks: [], playlists: [summary(video, pages.length)] };
   }
-  return pages.map((p, idx) => {
-    const partTitle = stripHighlight(p.part || `P${idx + 1}`);
-    return {
-      id: `${data.bvid}.${p.cid}`,
-      title: `${stripHighlight(data.title)} — ${partTitle}`,
-      artists: author ? [{ name: author }] : [],
-      durationMs: (Number(p.duration) || 0) * 1000,
-      artwork: art,
-      url: `${SITE_URL}video/${data.bvid}/`,
-    };
-  });
+  if (mode !== "detail" && pages.length <= 1) {
+    const cid = pages[0]?.cid || data.cid;
+    return [{ ...video, id: cid ? `${bvid}.${cid}` : bvid }];
+  }
+  const tracks = [];
+  const seen = new Set();
+  for (const [index, page] of pages.entries()) {
+    if (!Number.isSafeInteger(page?.cid) || page.cid <= 0 || seen.has(page.cid)) continue;
+    seen.add(page.cid);
+    tracks.push(partTrack(video, page, index));
+  }
+  if (!tracks.length) throw new Error("无法获取视频分 P 信息");
+  return mode === "detail" ? { ...summary(video, tracks.length), tracks } : tracks;
+}
+
+function playlist(id) {
+  if (id.startsWith("parts.") && BV_RE.test(id.slice(6))) return lookupBV(id.slice(6), "detail");
+  return favorites(id);
 }
 
 // The uploader is often a channel, not a performer. Use the seed video's
@@ -254,11 +271,12 @@ async function musicRadio(track) {
   return tracks;
 }
 
-async function searchBilibili(query) {
+async function searchBilibili(query, supportsLists) {
   const q = String(query || "").trim();
   if (!q) return [];
-  if (BV_RE.test(q)) {
-    return lookupBV(q);
+  const bv = q.match(/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/(BV[0-9A-Za-z]{10})(?:[/?#]|$)/)?.[1] || q;
+  if (BV_RE.test(bv)) {
+    return lookupBV(bv, supportsLists ? "summary" : "legacy");
   }
   const data = await apiGet("web-interface/search/all/v2", { keyword: q });
   const groups = data && Array.isArray(data.result) ? data.result : [];
@@ -284,18 +302,31 @@ async function searchBilibili(query) {
       });
     }
   }
-  // Keyword search reports the duration of the whole upload. Keep one
-  // result per video, pointing to P1. A BV search still lists every part.
+  // Collect by BV so concurrent requests cannot reorder the results.
+  const lists = new Map();
   for (let i = 0; i < tracks.length; i += 4) {
     await Promise.all(tracks.slice(i, i + 4).map(async (track) => {
       let pages;
       try {
         pages = await apiGet("player/pagelist", { bvid: track.id });
-      } catch {
-        // The resolver can still verify the upload and its first part.
-        return;
+      } catch (err) {
+        // Avoid doubling traffic when Bilibili is rate limiting requests.
+        if (!supportsLists || err.code === -412 || err.code === -352 || /HTTP (412|429)/.test(err.message)) return;
+      }
+      if (supportsLists && (!Array.isArray(pages) || !pages.length)) {
+        try {
+          const view = await apiGet("web-interface/view", { bvid: track.id });
+          if (view?.bvid === track.id) pages = view.pages;
+        } catch {
+          // Keep the existing BV resolver available for unclassified videos.
+          return;
+        }
       }
       if (!Array.isArray(pages) || pages.length < 2) return;
+      if (supportsLists) {
+        lists.set(track.id, summary(track, pages.length));
+        return;
+      }
       const first = pages[0];
       if (!first?.cid) return;
       track.id += `.${first.cid}`;
@@ -303,7 +334,11 @@ async function searchBilibili(query) {
       track.durationMs = (Number(first.duration) || 0) * 1000;
     }));
   }
-  return tracks;
+  if (!lists.size) return tracks;
+  return {
+    tracks: tracks.filter(track => !lists.has(track.id)),
+    playlists: tracks.map(track => lists.get(track.id)).filter(Boolean),
+  };
 }
 
 function audioURLs(rep) {
@@ -425,8 +460,8 @@ export default function activate(api) {
       qr: { start: startQR, poll: pollQR },
     },
     library: { playlists: () => favorites() },
-    playlist: favorites,
-    search: searchBilibili,
+    playlist,
+    search: query => searchBilibili(query, api.sources.searchPlaylists),
     radio: musicRadio,
     // Each part needs a separate playurl query. Bound speculative traffic.
     availabilityBatch: (ids) => Promise.all(ids.slice(0, 3).map(async (id) => {

@@ -230,7 +230,51 @@ test("mirrorhw prefers a same-quality alternative and remains usable alone", asy
   assert.equal((await src.resolve(track)).url, primary);
 });
 
-test("keyword results use P1 and legacy uploads verify its duration before playback", async (t) => {
+test("single uploads stay songs; large multipart uploads open and play beyond the search limit", async (t) => {
+  const bvid = "BV19P4y1P75w", single = "BV1xx411c7mD";
+  const pages = Array.from({ length: 120 }, (_, i) => ({ cid: 1000 + i, part: `曲目${i + 1}`, duration: 90 + i }));
+  const video = { bvid, title: "合集", owner: { name: "作者" }, pages };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    const multi = searchParams.get("bvid") === bvid;
+    let data;
+    if (pathname.endsWith("/search/all/v2")) {
+      data = { result: [{ result_type: "video", data: [video, { bvid: single, title: "单曲" }] }] };
+    } else if (pathname.endsWith("/pagelist")) data = multi ? [] : [pages[0]]; // Fall back to view.
+    else if (pathname.endsWith("/view")) data = multi ? video : { bvid: single, title: "单曲", pages: [pages[0]] };
+    else {
+      assert.equal(pathname, "/x/player/playurl");
+      assert.ok(multi);
+      assert.equal(searchParams.get("cid"), "1119");
+      data = { timelength: 209000, dash: { audio: [{ codecs: "mp4a.40.2", bandwidth: 96000, baseUrl: "https://upos.bilivideo.com/song.m4s" }] } };
+    }
+    return { ok: true, json: async () => ({ code: 0, data }) };
+  });
+  const { api, registered } = makeMockAPI();
+  api.sources.searchPlaylists = true;
+  t.after(activate(api));
+  const src = registered.sources[0];
+  const result = await src.search("合集");
+  assert.deepEqual(result.tracks.map(t => t.id), [single]);
+  assert.equal((await src.search(single))[0].title, "单曲");
+  assert.equal(result.playlists.length, 1);
+  const [list] = result.playlists;
+  assert.equal(list.trackCount, 120);
+  for (const query of [bvid, `https://www.bilibili.com/video/${bvid}/?p=3`]) {
+    const direct = await src.search(query);
+    assert.deepEqual(direct.tracks, []);
+    assert.equal(direct.playlists[0].id, list.id);
+  }
+  const detail = await src.playlist(list.id);
+  assert.equal(detail.tracks.length, 120);
+  const last = detail.tracks[119];
+  assert.equal(last.title, "曲目120");
+  assert.equal(last.durationMs, 209000);
+  assert.equal(last.url, `https://www.bilibili.com/video/${bvid}/?p=120`);
+  assert.equal((await src.resolve(last, { availabilityOnly: true })).durationMs, 209000);
+});
+
+test("legacy hosts use P1 and legacy uploads verify its duration before playback", async (t) => {
   const bvid = "BV19P4y1P75w";
   const pages = [{ cid: 491779332, part: "黑色幽默", duration: 271 }, { cid: 42, duration: 21987 }];
   const direct = "https://upos-sz-mirrorcos.bilivideo.com/medium.m4s";
