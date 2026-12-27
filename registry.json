@@ -129,6 +129,174 @@
         "library.likes.write"
       ],
       "api": 2
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "搜索歌曲、艺人和歌单，使用 Spotify 设备播放或通过 YouTube Music 匹配。",
+      "source": "spotify",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/spotify",
+      "checksums": {
+        "plugin.json": "53e708bae03736f64440593d625bf32fed30b0b69c5a0f83c1c3381b78bc402d",
+        "index.js": "10db670dc7832b8d212424179e7628c83d13d1c483ee004d5b7eafa6b5ac834a"
+      }
+    },
+    {
+      "id": "youtube-music",
+      "name": "YouTube Music",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "搜索音乐、专辑、艺人、视频和歌单，播放音乐并浏览推荐。",
+      "source": "youtube-music",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/youtube-music",
+      "checksums": {
+        "plugin.json": "cb43338cd26b2ef36a4308a1ea9eb9be2fa6050ce3c4271875ef36166ccc1115",
+        "index.js": "494f7934f72fb11994307fe6d53f852630e39f67d6d9b2969149f16b29f39892"
+      }
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "搜索 YouTube 网站的视频、现场演出和直播。",
+      "source": "youtube",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/youtube",
+      "checksums": {
+        "plugin.json": "cc5ea731db7724f367ec41039c8cc00ee984dd44f1640d67fe65f0cc5a531d40",
+        "index.js": "9e4fbe14af00833c9513a2967758e9586863e14de65273f9e79cb355b40dad87"
+      }
+    },
+    {
+      "id": "navidrome",
+      "name": "Navidrome",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "通过 Subsonic 接口搜索歌曲，浏览专辑和艺人，播放服务器上的原始音频。",
+      "source": "navidrome",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/navidrome",
+      "checksums": {
+        "plugin.json": "e3f1842b576134abc440576f9787522274a60cea1284c4cac6fcfc5e2c11fef8",
+        "index.js": "0b2bc445116cbd57adbf69447d25b65b0219305037822c9cbecf44832576e766"
+      }
+    },
+    {
+      "id": "jellyfin",
+      "name": "Jellyfin",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "在选定的音乐库中搜索和播放歌曲，浏览个人歌单。",
+      "source": "jellyfin",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/jellyfin",
+      "checksums": {
+        "plugin.json": "688048a1b3877aa7f739c9566f166454d6661e79cd49540d8065fcf4c610d261",
+        "index.js": "ff2dc24c05896acc285df0798414a8546e8b9e538bc48c96b23460a50658ca48"
+      }
+    },
+    {
+      "id": "nas",
+      "name": "WebDAV NAS",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "浏览 WebDAV 目录，搜索已扫描的歌曲并串流播放。",
+      "source": "nas",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/nas",
+      "checksums": {
+        "plugin.json": "7ff3d651be155ab06f999b57f7fc362a580d3171e3955f59704dab8663c93d1d",
+        "index.js": "8d918d00422d63cdb457a82e54e747a3cbe08cf75a9a7034d4c9371657f89a02"
+      }
+    },
+    {
+      "id": "files",
+      "name": "本地音乐",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "扫描选定的音乐目录，按歌曲、专辑和艺人搜索并播放本地文件。",
+      "source": "files",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/files",
+      "checksums": {
+        "plugin.json": "f3fe9e24b1043b0458f00003ef1472e3053488d8e7ddc43f4eca2bf6eb93d1b9",
+        "index.js": "5e0718cd0f0094754f664b9e4b92dbab48e694e82fa9da143126eb2c3d2c8ed1"
+      }
+    },
+    {
+      "id": "podcasts",
+      "name": "播客",
+      "version": "1.0.0",
+      "author": "Mixyun",
+      "description": "从已安装的 YouTube Music 和 Spotify 音源搜索节目与单集，继续上次收听。",
+      "source": "podcasts",
+      "api": 2,
+      "permissions": [
+        "sources.provider"
+      ],
+      "files": [
+        "plugin.json",
+        "index.js"
+      ],
+      "path": "plugins/podcasts",
+      "checksums": {
+        "plugin.json": "6841048bbda27419543d446e6a820d67a09ea77529b85684dfec9112aa79886a",
+        "index.js": "f5588cad04a7a8b188ffcfe87134755f8ffa49dce86d9042f7c0987137c0179a"
+      }
     }
   ]
 }
