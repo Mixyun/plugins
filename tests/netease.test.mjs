@@ -491,3 +491,95 @@ test("Bilibili official MV credits retain the recording version and artist", asy
   songs.push({ ...songs[1], id: 3, ar: [{ name: "MyGO!!!!!" }], dt: 256613 });
   assert.equal((await provider.query(track, {})).lines[0].text, "Matched");
 });
+
+test("NetEase changes one favorite only for the confirmed account and session", async (t) => {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "mock-session");
+  let body;
+  api.crypto = {
+    ...cryptoAPI,
+    aesEncrypt(data, ...args) {
+      if (typeof data === "string" && data.startsWith("{")) body = JSON.parse(data);
+      return cryptoAPI.aesEncrypt(data, ...args);
+    },
+  };
+  const cleanup = activate(api);
+  t.after(cleanup);
+  const { library, auth } = registered.sources[0];
+  const writes = [];
+  const reads = [];
+  let userId = 7, code = 200, logout = false;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(init.method, "POST");
+    assert.match(init.headers.Cookie, /MUSIC_U=mock-session/);
+    if (url.endsWith("/weapi/w/nuser/account/get")) {
+      if (logout) await auth.signOut();
+      return jsonResponse(userId ? { code: 200, profile: { userId } } : { code: 301 });
+    }
+    if (url.endsWith("/weapi/song/like/get")) {
+      reads.push(body.uid);
+      return jsonResponse({ code: 200, ids: writes.at(-1)[1] ? [123] : [] });
+    }
+    assert.equal(new URL(url).pathname, "/weapi/radio/like");
+    writes.push([body.trackId, body.like]);
+    return jsonResponse({ code });
+  });
+  const set = (liked) => library.setLiked("123", liked, "7");
+  await set(true);
+  await set(false);
+  assert.deepEqual(writes, [["123", true], ["123", false]]);
+  code = 403;
+  await assert.rejects(set(true), /403/);
+  await assert.rejects(set("false"), /无效/);
+  await assert.rejects(library.setLiked("../123", true, "7"), /无效/);
+  for (userId of [8, 0, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(set(true), /账号已变更/);
+  }
+  userId = 7;
+  logout = true;
+  await assert.rejects(set(true), /账号已变更/);
+  await assert.rejects(set(true), /扫码登录/);
+  assert.equal(writes.length, 3);
+  assert.deepEqual(reads, ["7", "7"]);
+});
+
+test("NetEase never repeats a write when its confirmation is inconclusive", async (t) => {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "mock-session");
+  t.after(activate(api));
+  const { library, auth } = registered.sources[0];
+  let writes = 0;
+  let read;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.match(init.headers.Cookie, /MUSIC_U=mock-session/);
+    if (url.endsWith("/weapi/w/nuser/account/get")) return jsonResponse({ code: 200, profile: { userId: 7 } });
+    if (url.endsWith("/weapi/radio/like")) {
+      writes++;
+      return jsonResponse({ code: 200 });
+    }
+    assert.equal(new URL(url).pathname, "/weapi/song/like/get");
+    return read();
+  });
+  const set = liked => library.setLiked("123", liked, "7");
+  read = () => jsonResponse({ code: 200, ids: [...Array(5000).fill(456), "123"] });
+  await set(true);
+  await assert.rejects(set(false), /无法确认/);
+  read = () => jsonResponse({ code: 200, ids: [] });
+  await assert.rejects(set(true), /无法确认/);
+  for (const ids of [undefined, [null], [Number.MAX_SAFE_INTEGER + 1]]) {
+    read = () => jsonResponse({ code: 200, ids });
+    await assert.rejects(set(false), /无法确认/);
+  }
+  read = () => jsonResponse({ code: 301 });
+  await assert.rejects(set(false), /已过期/);
+  read = () => ({ ...jsonResponse({ code: 200, ids: [] }), ok: false, status: 503 });
+  await assert.rejects(set(false), /无法确认/);
+  read = () => { throw new Error("offline"); };
+  await assert.rejects(set(false), /offline/);
+  read = async () => {
+    await auth.signOut();
+    return jsonResponse({ code: 200, ids: [] });
+  };
+  await assert.rejects(set(false), /无法确认/);
+  assert.equal(writes, 10);
+});

@@ -95,7 +95,7 @@ function eapiForm(path, body) {
 async function postWeapi(path, params, options = {}) {
   const bodyObj = { ...(params || {}), csrf_token: "" };
   const form = weapiForm(JSON.stringify(bodyObj));
-  const sess = options.noSession ? "" : await session();
+  const sess = options.noSession ? "" : (options.pinned ?? await session());
   let cookie = "os=pc; appver=2.13.0";
   if (sess) cookie += "; " + COOKIE_NAME + "=" + sess;
   const res = await fetch((options.baseUrl || ORIGIN) + "/weapi" + path, {
@@ -426,15 +426,20 @@ function nativeID(track) {
 }
 
 async function account() {
-  if (!(await session())) return { signedIn: false };
-  const { json } = await postWeapi("/w/nuser/account/get", {});
+  return accountForSession(await session());
+}
+
+async function accountForSession(pinned) {
+  if (!pinned) return { signedIn: false };
+  const { json, res } = await postWeapi("/w/nuser/account/get", {}, { pinned });
+  if (!res.ok) throw new Error("网易云音乐账号查询失败 (HTTP " + res.status + ")");
   if (Number(json.code) === 301 || (Number(json.code) === 200 && !json.profile)) {
     return { signedIn: false };
   }
   const { profile } = checkCode(json, "/w/nuser/account/get");
   return {
     signedIn: true,
-    id: String(profile.userId),
+    id: (Number.isSafeInteger(profile.userId) || typeof profile.userId === "string") && /^[1-9][0-9]*$/.test(String(profile.userId)) ? String(profile.userId) : "",
     name: String(profile.nickname || ""),
     avatar: String(profile.avatarUrl || "").replace(/^http:/, "https:"),
     benefit: Number(profile.vipType) > 0 ? "VIP" : "",
@@ -480,6 +485,39 @@ async function home() {
   const available = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (available.length === 0) throw results[0].reason;
   return available;
+}
+
+// Use the exact session checked here for the write. Never retry a mutation
+// after a provider error or silently adopt credentials from a later login.
+async function setLiked(id, liked, expectedAccount) {
+  if (typeof id !== "string" || !/^[1-9][0-9]{0,19}$/.test(id) || typeof liked !== "boolean") {
+    throw new Error("无效的网易云歌曲或收藏状态");
+  }
+  const pinned = await session();
+  if (!pinned) throw new Error("请重新扫码登录网易云音乐");
+  const me = await accountForSession(pinned);
+  if (!me.signedIn || !me.id || me.id !== expectedAccount || sessionCache !== pinned) {
+    throw new Error("网易云音乐账号已变更，请重新确认收藏操作");
+  }
+  const path = "/radio/like";
+  const { json, res } = await postWeapi(path, { trackId: id, like: liked, alg: "itembased", time: 3 }, { pinned });
+  if (!res.ok) throw new Error("网易云音乐收藏请求失败 (HTTP " + res.status + ")");
+  checkCode(json, path);
+
+  // Read the account's IDs directly. The library view resolves only the
+  // first 5,000 tracks and cannot establish that a song is absent.
+  if (sessionCache !== pinned) throw new Error("网易云音乐账号已变更，请刷新收藏");
+  const readPath = "/song/like/get";
+  const result = await postWeapi(readPath, { uid: me.id }, { pinned });
+  if (!result.res.ok || sessionCache !== pinned) throw new Error("无法确认网易云音乐收藏状态，请刷新收藏");
+  const { ids } = checkCode(result.json, readPath);
+  if (!Array.isArray(ids) || !ids.every(validSongID) || ids.some(value => String(value) === id) !== liked) {
+    throw new Error("无法确认网易云音乐收藏状态，请刷新收藏");
+  }
+}
+
+function validSongID(value) {
+  return Number.isSafeInteger(value) ? value > 0 : typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 }
 
 async function likedIDs() {
@@ -897,7 +935,7 @@ export default function activate(pluginAPI) {
     },
     suggestions,
     auth: { status: account, signOut, qr: { start: startQR, poll: pollQR } },
-    library: { playlists: personalPlaylists, liked: likedSongs },
+    library: { playlists: personalPlaylists, liked: likedSongs, setLiked },
     home,
     roamTags,
     roam,
