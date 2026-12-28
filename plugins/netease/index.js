@@ -19,6 +19,7 @@ const ROAM_TAGS = [
 let api = null;
 let deviceId = "";
 let sessionCache = undefined;
+let dailyPlaylist = null;
 
 function bytesToBinary(bytes) {
   let s = "";
@@ -61,11 +62,13 @@ async function session() {
 async function signIn(musicU) {
   await api.storage.set("musicU", musicU);
   sessionCache = musicU;
+  dailyPlaylist = null;
 }
 
 async function signOut() {
   await api.storage.delete("musicU");
   sessionCache = "";
+  dailyPlaylist = null;
 }
 
 function aesCBC(text, key) {
@@ -380,6 +383,11 @@ async function openArtist(id) {
 }
 
 async function openPlaylist(id) {
+  if (id.startsWith("daily-")) {
+    const daily = dailyPlaylist || await loadDailyPlaylist();
+    if (daily?.id !== id) throw new Error("每日推荐已更新，请刷新首页");
+    return daily;
+  }
   const r = await callWeapi("/v6/playlist/detail", { id, n: 100000, s: 8 });
   const p = toPlaylist(r.playlist);
   if (!p) throw new Error("网易云音乐未找到该歌单");
@@ -465,19 +473,40 @@ async function personalPlaylists() {
   return lists.filter((p) => p && p.id).map((p) => toPlaylist(p, me.id));
 }
 
+async function loadDailyPlaylist() {
+  const pinned = await session();
+  if (!pinned) throw new Error("请先登录网易云音乐");
+  const path = "/v3/discovery/recommend/songs";
+  const { json } = await postWeapi(path, {}, { pinned });
+  if (sessionCache !== pinned) throw new Error("网易云音乐账号已变更，请刷新首页");
+  const tracks = toTracks(checkCode(json, path).data?.dailySongs);
+  // The host caches playlist pages by ID. A new order needs a new page.
+  dailyPlaylist = tracks.length ? {
+    id: "daily-" + api.crypto.sha256(JSON.stringify(tracks.map(t => t.id))),
+    title: "每日推荐",
+    artwork: tracks.find(t => t.artwork.length)?.artwork || [],
+    trackCount: tracks.length,
+    tracks,
+  } : null;
+  return dailyPlaylist;
+}
+
+async function recommendedShelf() {
+  const [daily, lists] = await Promise.allSettled([
+    loadDailyPlaylist(),
+    callWeapi("/v1/discovery/recommend/resource", {}).then(r =>
+      (r.recommend || []).filter(p => p?.id).map(p => toPlaylist(p))),
+  ]);
+  if (daily.status === "rejected" && lists.status === "rejected") throw daily.reason;
+  const playlists = lists.value || [];
+  if (daily.value) playlists.unshift({ ...daily.value, tracks: [] });
+  return { key: "recommend", title: "推荐歌单", playlists };
+}
+
 async function home() {
   const signedIn = Boolean(await session());
   const shelves = [];
-  if (signedIn) {
-    shelves.push(
-      callWeapi("/v3/discovery/recommend/songs", {}).then((r) => ({
-        key: "daily", title: "每日推荐", tracks: toTracks(r.data?.dailySongs),
-      })),
-      callWeapi("/v1/discovery/recommend/resource", {}).then((r) => ({
-        key: "recommend", title: "推荐歌单", playlists: (r.recommend || []).filter((p) => p?.id).map((p) => toPlaylist(p)),
-      })),
-    );
-  }
+  if (signedIn) shelves.push(recommendedShelf());
   shelves.push(callWeapi("/toplist", {}).then((r) => ({
     key: "charts", title: "排行榜", playlists: (r.list || []).filter((p) => p?.id).map((p) => toPlaylist(p)),
   })));
@@ -915,6 +944,7 @@ export default function activate(pluginAPI) {
   api = pluginAPI;
   deviceId = randomDeviceId();
   sessionCache = undefined;
+  dailyPlaylist = null;
   const offSource = api.sources.register({
     id: "netease",
     name: "网易云音乐",
