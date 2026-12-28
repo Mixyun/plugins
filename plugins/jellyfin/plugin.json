@@ -1,0 +1,17 @@
+{
+  "id": "jellyfin",
+  "name": "Jellyfin",
+  "version": "1.0.0",
+  "author": "Mixyun",
+  "description": "在选定的音乐库中搜索和播放歌曲，浏览个人歌单。",
+  "source": "jellyfin",
+  "main": "index.js",
+  "api": 2,
+  "permissions": [
+    "sources.provider"
+  ],
+  "files": [
+    "plugin.json",
+    "index.js"
+  ]
+}

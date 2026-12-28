@@ -13,7 +13,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const FILE_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const SOURCE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const PERMISSIONS = new Set(["network", "notifications", "storage", "playback", "library.likes.write"]);
+const PERMISSIONS = new Set(["network", "notifications", "storage", "playback", "library.likes.write", "sources.provider"]);
 const MAX_FILES = 64;
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const errors = [];
@@ -205,6 +205,10 @@ async function checkEntry(kind, entry, folder, seen) {
   if (manifestPermissionsOk && entryPermissionsOk) {
     const manifestPermissions = manifest.permissions ?? [];
     const entryPermissions = entry.permissions ?? [];
+    if (manifestPermissions.includes("sources.provider")) {
+      if (manifest.source !== manifest.id) fail(`${where}: provider source must match its plugin ID`);
+      if (manifestPermissions.includes("network")) fail(`${where}: providers cannot request network access`);
+    }
     for (const perm of manifestPermissions) {
       if (typeof perm !== "string" || !PERMISSIONS.has(perm)) {
         fail(`${where}: ${manifestName} has unknown permission ${JSON.stringify(perm)}`);

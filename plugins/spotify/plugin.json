@@ -1,0 +1,17 @@
+{
+  "id": "spotify",
+  "name": "Spotify",
+  "version": "1.0.0",
+  "author": "Mixyun",
+  "description": "搜索歌曲、艺人和歌单，使用 Spotify 设备播放或通过 YouTube Music 匹配。",
+  "source": "spotify",
+  "main": "index.js",
+  "api": 2,
+  "permissions": [
+    "sources.provider"
+  ],
+  "files": [
+    "plugin.json",
+    "index.js"
+  ]
+}
