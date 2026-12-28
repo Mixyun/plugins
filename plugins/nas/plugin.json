@@ -1,10 +1,11 @@
 {
   "id": "nas",
   "name": "WebDAV NAS",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Mixyun",
   "description": "浏览 WebDAV 目录，搜索已扫描的歌曲并串流播放。",
   "source": "nas",
+  "icon": "icon.png",
   "main": "index.js",
   "api": 2,
   "permissions": [
@@ -12,6 +13,7 @@
   ],
   "files": [
     "plugin.json",
-    "index.js"
+    "index.js",
+    "icon.png"
   ]
 }
