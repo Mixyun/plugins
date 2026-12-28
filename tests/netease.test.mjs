@@ -344,9 +344,10 @@ test("netease native slots handle QR login, personal collections and roam", asyn
       { url: "https://p1.music.126.net/my-likes.jpg?param=544y544", width: 544, height: 544 },
     ]);
     assert.equal((await library.liked())[0].id, String(SONG.id));
-    const [daily, recommend, charts] = await home();
-    assert.equal(daily.tracks[0].id, String(SONG.id));
-    assert.equal(recommend.playlists[0].id, String(saved.id));
+    const [recommend, charts] = await home();
+    assert.equal(recommend.key, "recommend");
+    assert.equal(recommend.playlists[0].title, "每日推荐");
+    assert.equal(recommend.playlists[1].id, String(saved.id));
     assert.equal(charts.playlists[0].id, String(owned.id));
     assert.equal((await roam("liked"))[0].id, String(SONG.id));
     assert.ok((await roamTags()).includes("摇滚"));
@@ -358,6 +359,73 @@ test("netease native slots handle QR login, personal collections and roam", asyn
     cleanup();
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test("NetEase groups daily songs into one playlist and preserves their order", async (t) => {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "test-session");
+  t.after(activate(api));
+  const { auth, home, playlist } = registered.sources[0];
+  const songs = [{ id: 42, name: "Intro" }, null, SONG];
+  let dailyRequests = 0;
+  let failRecommendations = false;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/recommend/songs")) {
+      dailyRequests++;
+      return jsonResponse({ code: 200, data: { dailySongs: songs } });
+    }
+    if (url.endsWith("/recommend/resource")) {
+      if (failRecommendations) throw new Error("recommendations unavailable");
+      return jsonResponse({ code: 200, recommend: [{ id: 99, name: "Mix" }] });
+    }
+    assert.ok(url.endsWith("/toplist"));
+    return jsonResponse({ code: 200, list: [{ id: 77, name: "Chart" }] });
+  });
+
+  const shelves = await home();
+  assert.deepEqual(shelves.map(s => s.key), ["recommend", "charts"]);
+  assert.deepEqual(shelves[0].playlists.map(p => p.title), ["每日推荐", "Mix"]);
+  assert.equal(shelves[0].tracks, undefined);
+  const card = shelves[0].playlists[0];
+  assert.equal(card.trackCount, 2);
+  assert.equal(card.tracks.length, 0);
+  assert.match(card.artwork[0].url, /cover.jpg/);
+  const detail = await playlist(card.id);
+  assert.equal(detail.id, card.id);
+  assert.deepEqual(detail.tracks.map(t => t.id), ["42", String(SONG.id)]);
+  assert.equal(dailyRequests, 1);
+
+  failRecommendations = true;
+  songs.reverse();
+  const [updated] = await home();
+  assert.equal(updated.key, "recommend");
+  assert.equal(updated.playlists.length, 1);
+  const next = updated.playlists[0];
+  assert.notEqual(next.id, card.id);
+  await assert.rejects(playlist(card.id), /已更新/);
+  assert.deepEqual((await playlist(next.id)).tracks.map(t => t.id), [String(SONG.id), "42"]);
+  await auth.signOut();
+  await assert.rejects(playlist(next.id), /登录/);
+});
+
+test("missing daily songs leave the other NetEase shelves intact", async (t) => {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "test-session");
+  t.after(activate(api));
+  let fail = false;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/recommend/songs")) {
+      if (fail) throw new Error("daily unavailable");
+      return jsonResponse({ code: 200, data: { dailySongs: [] } });
+    }
+    if (url.endsWith("/recommend/resource")) return jsonResponse({ code: 200, recommend: [{ id: 99, name: "Mix" }] });
+    return jsonResponse({ code: 200, list: [{ id: 77, name: "Chart" }] });
+  });
+  for (const offline of [false, true]) {
+    fail = offline;
+    const shelves = await registered.sources[0].home();
+    assert.deepEqual(shelves.map(s => s.playlists.map(p => p.id)), [["99"], ["77"]]);
   }
 });
 
