@@ -1,10 +1,11 @@
 {
   "id": "youtube",
   "name": "YouTube",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Mixyun",
   "description": "搜索 YouTube 网站的视频、现场演出和直播。",
   "source": "youtube",
+  "icon": "icon.png",
   "main": "index.js",
   "api": 2,
   "permissions": [
@@ -12,6 +13,7 @@
   ],
   "files": [
     "plugin.json",
-    "index.js"
+    "index.js",
+    "icon.png"
   ]
 }

@@ -16,12 +16,19 @@
 | `main` | 入口 ES 模块，例如 `index.js`，默认导出 `activate(api)` |
 | `files` | 安装文件的相对路径数组，含 `plugin.json`、入口及插件所需资源。1–64 个文件，单个最多 8 MiB |
 | `source` | 可选的音源标识，如 `netease`。客户端可据此选择品牌图标，实际音源由 `api.sources.register` 注册 |
-| `icon` | 支持自定义图标的客户端可读取插件内 PNG、JPEG 或 WebP 文件，如 `images/icon.png`。同时将其列入 `files` |
+| `icon` | 插件内的 PNG、JPEG 或 WebP 文件，如 `images/icon.png`。需同时列入 `files`。使用 `sources.provider` 的音源插件须提供图标 |
 | `permissions` | 所需权限的字符串数组，无权限时填 `[]` |
 
 文件路径使用 `/` 分隔，每段以字母、数字、下划线或连字符开头，后续还可使用点。使用普通文件，避免绝对路径、`..`、软链接和外部 URL。若用 TypeScript 开发，将编译后的 JavaScript 列入 `files`，测试和开发源码留在发布清单之外。
 
 客户端内置音源图标的素材来源可在[图标映射](https://github.com/Mixyun/mixyun/blob/main/cmd/mixyun/market_icons.go)中查看。网易云和哔哩哔哩使用 Simple Icons 图形，QQ 音乐和酷狗使用 App Store 图标（414603431、472208016）。
+
+以下 8 个音源插件的图标均为 192 × 192 像素，仅用于标识对应的服务：
+
+- Spotify、YouTube Music 和 YouTube 使用 [Simple Icons](https://github.com/simple-icons/simple-icons/tree/develop/icons) 的图形，配上品牌色和背景。
+- Navidrome 使用[项目图标](https://github.com/navidrome/navidrome/blob/master/resources/logo-192x192.png)，缩放后置于深色背景上。
+- Jellyfin 使用 [Jellyfin 贡献者的图标](https://github.com/jellyfin/jellyfin-ux/blob/master/branding/SVG/icon-transparent.svg)，加深色背景并转为 PNG。原图和本插件图标均采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可。
+- WebDAV NAS、本地音乐和播客使用 Mixyun 绘制的服务器、音乐文件夹和麦克风图标。
 
 ## 权限
 
@@ -32,8 +39,9 @@
 | `network` | 请求音乐、歌词或登录服务 |
 | `storage` | 在本机保存插件设置或登录会话 |
 | `notifications` | 显示桌面通知 |
+| `sources.provider` | 通过 `api.sources.registerProvider` 注册由客户端负责联网和读取文件的音源，不能同时声明 `network` |
 
-注册音乐来源需要同时声明 `network` 和 `playback`。为新权限写明用途，便于用户在启用前判断。
+通过 `api.sources.register` 注册音乐来源需要同时声明 `network` 和 `playback`。为新权限写明用途，便于用户在启用前判断。
 
 ## 市场索引
 

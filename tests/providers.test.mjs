@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+test("marketplace providers ship their own icons", () => {
+  const registry = JSON.parse(readFileSync(new URL("../registry.json", import.meta.url), "utf8"));
+  for (const entry of registry.plugins) {
+    if (!entry.permissions?.includes("sources.provider")) continue;
+    assert.ok(entry.icon && entry.files.includes(entry.icon), entry.id + " is missing a marketplace icon");
+  }
+});
+
 async function provider(id) {
   const code = readFileSync(new URL("../plugins/" + id + "/index.js", import.meta.url));
   const module = await import("data:text/javascript;base64," + code.toString("base64"));
