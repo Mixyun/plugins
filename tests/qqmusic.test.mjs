@@ -300,3 +300,59 @@ test("QQ Music continues by page number with a fixed request size", async t => {
   await assert.rejects(source.search("test", { cursor: "oops" }), { code: "INVALID_RESPONSE" });
   assert.deepEqual(requests, [["test", 1, 2], ["test", 2, 2]]);
 });
+
+test("QQ Music binds comments to the exact recording and continues by sequence", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { comments } = registered.sources[0];
+  const mid = "0039MnYb0qxYhV";
+  let wrong = false, calls = 0;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    assert.equal(init.headers.Cookie, undefined);
+    const { req } = JSON.parse(init.body);
+    const reply = data => ({ ok: true, json: async () => ({ code: 0, req: { code: 0, data } }) });
+    if (req.method === "get_song_detail_yqq") {
+      assert.equal(req.param.song_mid, mid);
+      return reply({ track_info: { mid: wrong ? "other" : mid, id: 123 } });
+    }
+    assert.equal(req.method, "GetNewCommentList");
+    assert.equal(req.param.BizId, "123");
+    assert.equal(req.param.PageNum, calls);
+    assert.equal(req.param.LastCommentSeqNo, calls ? "00025" : "");
+    calls++;
+    return reply({ CommentList: { HasMore: 1, Comments: [
+      { CmId: "A", Nick: "N", Content: "Test", SeqNo: "00025", PubTime: 1700000000, PraiseNum: 12, EncryptUin: "private" },
+    ] } });
+  });
+  const page = await comments(mid, { limit: 20 });
+  assert.deepEqual(page, { items: [{ id: "A", author: "N", text: "Test", timeMs: 1700000000000, likes: 12 }], nextCursor: "1:00025" });
+  assert.equal((await comments(mid, { limit: 20, cursor: page.nextCursor })).nextCursor, undefined);
+  wrong = true;
+  await assert.rejects(comments(mid, { limit: 20 }), { code: "INVALID_RESPONSE" });
+  assert.equal(calls, 2);
+});
+
+test("QQ Music continues by page number when public comments omit the sequence", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const mid = "0039MnYb0qxYhV";
+  const { comments } = registered.sources[0];
+  let page = 0;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req } = JSON.parse(init.body);
+    const reply = data => ({ ok: true, json: async () => ({ code: 0, req: { code: 0, data } }) });
+    if (req.method === "get_song_detail_yqq") return reply({ track_info: { mid, id: 123 } });
+    assert.equal(req.param.PageNum, page);
+    assert.equal(req.param.LastCommentSeqNo, "");
+    page++;
+    return reply({ CommentList: { HasMore: page === 1 ? 1 : 0, Comments: [
+      { CmId: String(page), Content: "Text", SeqNo: "" },
+    ] } });
+  });
+  const first = await comments(mid, { limit: 20 });
+  assert.equal(first.nextCursor, "1:");
+  const second = await comments(mid, { limit: 20, cursor: first.nextCursor });
+  assert.equal(second.items[0].id, "2");
+  assert.equal(second.nextCursor, undefined);
+  await assert.rejects(comments(mid, { limit: 20, cursor: "bad" }), { code: "INVALID_RESPONSE" });
+});
