@@ -220,7 +220,7 @@ function refs(list) {
 }
 
 function toTrack(s) {
-  if (!s || !s.id) return null;
+  if (!s || !validSongID(s.id)) return null;
   const ar = s.ar && s.ar.length ? s.ar : s.artists || [];
   const al = s.al || s.album;
   const dt = s.dt || s.duration || 0;
@@ -236,6 +236,7 @@ function toTrack(s) {
     const year = new Date(Number(s.publishTime) + 8 * 3600000).getUTCFullYear();
     if (year >= 1000 && year <= 9999) t.releaseYear = year;
   }
+  if (typeof s.isrc === "string" && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(s.isrc)) t.isrc = s.isrc.toUpperCase();
   if (al) {
     if (al.name) t.album = { id: String(al.id || ""), name: String(al.name) };
     t.artwork = artwork(al.picUrl);
@@ -355,9 +356,9 @@ async function comments(id, { limit, cursor }) {
   if (!Array.isArray(rows)) throw sourceError("INVALID_RESPONSE", "网易云音乐评论格式异常");
   const items = [];
   for (const row of rows.slice(0, limit)) {
-    if (!validSongID(row?.commentId) || typeof row.content !== "string" || !row.content.trim()) continue;
+    if (!validSongID(row?.commentIdStr ?? row?.commentId) || typeof row.content !== "string" || !row.content.trim()) continue;
     items.push({
-      id: String(row.commentId), author: String(row.user?.nickname ?? ""), text: row.content,
+      id: String(row.commentIdStr ?? row.commentId), author: String(row.user?.nickname ?? ""), text: row.content,
       timeMs: Number.isSafeInteger(row.time) ? row.time : 0,
       likes: Number.isSafeInteger(row.likedCount) ? row.likedCount : 0,
     });
@@ -385,21 +386,25 @@ async function searchSongs(query, options) {
   const r = await searchKind(query, 1, limit, offset);
   const songs = r.result?.songs ?? [];
   if (!Array.isArray(songs)) throw sourceError("INVALID_RESPONSE", "网易云音乐搜索结果格式异常");
-  let tracks;
-  if (songs.length > 0 && !songs[0]?.al) {
-    try {
-      tracks = await songDetails(songs.map((s) => s.id));
-    } catch {
-      // Fall back to the partial search rows.
-    }
-  }
-  tracks ??= toTracks(songs);
-  // Local lyrics and roam lookups only consume the first array of tracks.
+  // Keep provider ranking even when the detail service returns shuffled,
+  // missing or extra rows. Partial search records are a useful fallback.
+  const rows = songs.filter(s => validSongID(s?.id));
+  const missing = [...new Set(rows.filter(s => !s.al || !s.name).map(s => String(s.id)))];
+  const full = missing.length ? await songDetails(missing).catch(() => []) : [];
+  const details = new Map(full.filter(t => t.title).map(t => [t.id, t]));
+  const tracks = rows.map(s => details.get(String(s.id)) || toTrack(s)).filter(t => t?.title);
   if (!options) return tracks;
   const next = offset + songs.length;
   const total = r.result?.songCount;
   const more = total != null ? next < Number(total) : songs.length === limit;
-  return more && tracks.length ? { tracks, nextCursor: String(next) } : { tracks };
+  const page = more && tracks.length ? { tracks, nextCursor: String(next) } : { tracks };
+  if (offset === 0 && api.sources.searchPlaylists) {
+    const lists = await callWeapi("/cloudsearch/get/web", { s: query, type: 1000, limit: 10, offset: 0 }).catch(() => null);
+    if (Array.isArray(lists?.result?.playlists)) {
+      page.playlists = lists.result.playlists.filter(p => validSongID(p?.id) && p.name).slice(0, 10).map(p => toPlaylist(p));
+    }
+  }
+  return page;
 }
 
 async function suggestions(input) {
@@ -427,9 +432,11 @@ async function suggestions(input) {
 }
 
 async function openAlbum(id) {
+  if (!validSongID(id)) throw sourceError("NOT_FOUND", "无效的网易云专辑 ID");
   const r = await callWeapi("/v1/album/" + id, {});
   const a = toAlbum(r.album);
   if (!a) throw sourceError("NOT_FOUND", "网易云音乐未找到该专辑");
+  if (a.id !== id) throw sourceError("INVALID_RESPONSE", "网易云音乐专辑不匹配");
   a.tracks = toTracks(r.songs || []);
   for (const t of a.tracks) {
     if (a.artwork.length) t.artwork = a.artwork;
@@ -439,20 +446,52 @@ async function openAlbum(id) {
 }
 
 async function openArtist(id) {
+  if (!validSongID(id)) throw sourceError("NOT_FOUND", "无效的网易云歌手 ID");
   const r = await callWeapi("/v1/artist/" + id, {});
   const a = toArtist(r.artist);
   if (!a) throw sourceError("NOT_FOUND", "网易云音乐未找到该歌手");
-  a.topTracks = toTracks(r.hotSongs || []);
-  try {
-    const al = await callWeapi("/artist/albums/" + id, { limit: 50, offset: 0, total: true });
-    for (const x of al.hotAlbums || []) {
-      const alb = toAlbum(x);
-      if (!alb) continue;
-      if (alb.kind === "album") a.albums.push(alb);
-      else a.singles.push(alb);
+  if (a.id !== id) throw sourceError("INVALID_RESPONSE", "网易云音乐歌手不匹配");
+  a.songsId = "artist." + id;
+  a.topTracks = toTracks(r.hotSongs || []).slice(0, 50);
+  const seen = new Set();
+  // The host displays at most 100 albums and 100 singles. A missing
+  // discography should not hide an otherwise usable artist page.
+  for (let offset = 0; offset < 200;) {
+    const data = await callWeapi("/artist/albums/" + id, { limit: 50, offset, total: true }).catch(() => null);
+    if (!Array.isArray(data?.hotAlbums) || (data.artist?.id && String(data.artist.id) !== id)) break;
+    const before = seen.size;
+    for (const row of data.hotAlbums.slice(0, 50)) {
+      if (!validSongID(row?.id) || !row.name || seen.has(String(row.id))) continue;
+      seen.add(String(row.id));
+      const album = toAlbum(row);
+      const dest = album.kind === "album" ? a.albums : a.singles;
+      if (dest.length < 100) dest.push(album);
     }
-  } catch {}
+    if (!data.more || before === seen.size) break;
+    offset += data.hotAlbums.length;
+  }
   return a;
+}
+
+// The artist's songs use a public, offset-based list. Do not send a login.
+async function artistSongs(id, { limit, cursor }) {
+  const artist = id.slice(7);
+  const offset = Number(cursor ?? 0);
+  if (!validSongID(artist) || !Number.isSafeInteger(offset) || offset < 0 || offset >= 5000 ||
+      !Number.isInteger(limit) || limit < 1) throw sourceError("INVALID_RESPONSE", "歌手作品分页参数异常");
+  const size = Math.min(limit, 100, 5000 - offset);
+  const url = `${ORIGIN}/api/v1/artist/songs?id=${artist}&order=hot&offset=${offset}&limit=${size}`;
+  const { json } = await readResponse(await fetch(url, { redirect: "manual", headers: { Referer: ORIGIN + "/", "User-Agent": UA } }));
+  const { songs, more, total } = checkCode(json, "/v1/artist/songs");
+  if (!Array.isArray(songs) || songs.length > size) throw sourceError("INVALID_RESPONSE", "歌手作品格式异常");
+  const tracks = toTracks(songs.filter(s => validSongID(s?.id) && s.name));
+  const next = offset + songs.length;
+  const hasMore = more ?? (next < Number(total));
+  if (!tracks.length && (hasMore || songs.length)) throw sourceError("INVALID_RESPONSE", "歌手作品列表不完整");
+  const name = tracks.flatMap(t => t.artists).find(a => a.id === artist)?.name;
+  const result = offset ? { tracks } : { id, title: name ? name + " · 全部歌曲" : "全部歌曲", trackCount: Number(total) || 0, tracks };
+  if (hasMore && next < 5000) result.nextCursor = String(next);
+  return result;
 }
 
 // Each open playlist has its own ID order. Keep a small number of recent
@@ -467,6 +506,7 @@ function clearPlaylists() {
 }
 
 async function playlistPage(id, { limit, cursor }) {
+  if (id.startsWith("artist.")) return artistSongs(id, { limit, cursor });
   const revision = sessionRevision;
   const pinned = await session();
   checkSession(pinned, revision);
@@ -529,7 +569,16 @@ async function playlistPage(id, { limit, cursor }) {
 }
 
 async function openPlaylist(id) {
-  return playlistPage(id, { limit: 5000 });
+  if (!id.startsWith("artist.")) return playlistPage(id, { limit: 5000 });
+  const result = await artistSongs(id, { limit: 100 });
+  let cursor = result.nextCursor;
+  delete result.nextCursor;
+  for (let page = 1; cursor && page < 50; page++) {
+    const part = await artistSongs(id, { limit: 100, cursor });
+    result.tracks.push(...part.tracks);
+    cursor = part.nextCursor;
+  }
+  return result;
 }
 
 // songBizTag mixes moods with activities and editorial labels.
@@ -558,7 +607,12 @@ async function metadata(id) {
 
 async function similar(native) {
   const r = await callWeapi("/v1/discovery/simiSong", { songid: native, limit: 50, offset: 0 });
-  return toTracks(r.songs || []);
+  const seen = new Set([String(native)]);
+  return toTracks(r.songs || []).filter(t => {
+    if (!t.title || seen.has(t.id)) return false;
+    seen.add(t.id);
+    return true;
+  }).slice(0, 50);
 }
 
 function nativeID(track) {
@@ -1026,15 +1080,16 @@ async function songAudio(native, level) {
     const msg = json.message || json.msg || ("code " + json.code);
     throw new Error("网易云音乐拒绝了请求: " + msg);
   }
-  const d = json.data && json.data[0];
-  if (!d) throw sourceError("UNAVAILABLE", "unavailable");
+  if (!Array.isArray(json.data) || !json.data.length) throw sourceError("UNAVAILABLE", "unavailable");
+  const d = json.data.find(row => String(row?.id) === native);
+  if (!d) throw sourceError("INVALID_RESPONSE", "网易云音乐播放曲目不匹配");
   if (Number(d.code) !== 0 && Number(d.code) !== 200) throw new Error("refused: code " + d.code);
-  if (d.id && String(d.id) !== String(native)) throw new Error("other-recording");
   if (d.freeTrialInfo && d.freeTrialInfo !== null && String(d.freeTrialInfo).trim() !== "" && String(d.freeTrialInfo) !== "null") {
     throw sourceError("UNAVAILABLE", "unavailable");
   }
   const url = String(d.url || "").trim().replace(/^http:\/\//i, "https://");
   if (!url) throw sourceError("UNAVAILABLE", "unavailable");
+  if (!url.startsWith("https://")) throw sourceError("INVALID_RESPONSE", "网易云音乐播放地址异常");
   let typ = String(d.type || d.encodeType || "").trim().toLowerCase();
   if (!mimeFor(typ)) throw new Error("unknown-audio-format");
   const reported = String(d.level || "").trim().toLowerCase();
@@ -1069,11 +1124,11 @@ async function resolveTrack(track, options) {
         lastErr = err;
         continue;
       }
-      if (best) break;
+      if (best && !["INVALID_RESPONSE", "AUTH_REQUIRED", "AUTH_EXPIRED"].includes(err?.code)) break;
       throw err;
     }
     const rank = LEVEL_RANK[au.level] || 0;
-    if (rank >= bestRank) {
+    if (rank > bestRank || (rank === bestRank && au.bitrate > best.bitrate)) {
       best = au;
       bestRank = rank;
     }
@@ -1238,9 +1293,18 @@ export default function activate(pluginAPI) {
       if (track?.id?.startsWith("pl:bilibili/bilibili:")) return biliLyrics(track, q || {});
       const keyword = [q && q.title, q && q.artist].filter(Boolean).join(" ").trim();
       if (!keyword) return null;
-      const tracks = await searchSongs(keyword);
-      if (!tracks.length) return null;
-      return fetchLyrics(nativeID(tracks[0]));
+      const songs = await searchSongs(keyword);
+      const duration = q.durationMs || track?.durationMs;
+      const matches = q.rankSongs ? q.rankSongs(songs).map(i => songs[i]).filter(Boolean) : songs.filter(song =>
+        songKey(song.title) === songKey(q.title || "") &&
+        (!q.artist || song.artists.some(ref => songKey(ref.name) === songKey(q.artist))) &&
+        (!duration || (song.durationMs > 0 && Math.abs(duration - song.durationMs) <= 10000)));
+      if (!q.rankSongs && duration) matches.sort((a, b) => Math.abs(a.durationMs - duration) - Math.abs(b.durationMs - duration));
+      for (const song of matches.slice(0, 2)) {
+        const lyrics = await fetchLyrics(song.id);
+        if (lyrics) return lyrics;
+      }
+      return null;
     },
   });
   return () => {

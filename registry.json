@@ -106,9 +106,9 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.8.1",
+      "version": "1.9.0",
       "author": "Shizuku11451",
-      "description": "接入网易云音乐每日推荐、搜索、音质解析、歌词、歌曲评论、专辑与分段加载歌单、漫游、扫码登录、收藏分页与单曲收藏确认。",
+      "description": "接入网易云音乐歌曲与歌单搜索、歌手全部作品、专辑、每日推荐、歌词、音质选择、评论、漫游、扫码登录及收藏管理。",
       "source": "netease",
       "icon": "icon.png",
       "path": "plugins/netease",
@@ -118,8 +118,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "9000c90758c55698a3a87e5de96637f7ac127a21b1b820f5c5d0864b33146d99",
-        "index.js": "b4885486c3976e16362e3f1e3fde3a4c1ec7dab9bc350f2b94e296219154a49c",
+        "plugin.json": "969cfc56a25a195f037ede5f0b37a3a8b275404d734d1e15aa8e6b82cd56e246",
+        "index.js": "95a894199174b49c0d71646628bfd6e1780ecf983953aeda868fa60350ca58d9",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [
