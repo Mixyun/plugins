@@ -128,13 +128,13 @@ function parseSingers(item) {
   const names = [];
   if (Array.isArray(item.Singers)) {
     for (const s of item.Singers) {
-      const name = String(s && s.name ? s.name : "").trim();
+      const name = plain(s?.name);
       if (name) names.push({ name });
     }
   }
   if (names.length === 0 && item.SingerName) {
     for (const part of String(item.SingerName).split(/[、,，/]/)) {
-      const name = part.trim();
+      const name = plain(part);
       if (name) names.push({ name });
     }
   }
@@ -162,12 +162,146 @@ function upgradeHttps(raw) {
   return u;
 }
 
-async function searchKugou(query, roam = false) {
+function sourceError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+async function readJSON(response) {
+  if (!response.ok) {
+    const code = response.status === 429 ? "RATE_LIMITED" : response.status === 403 ? "PERMISSION_DENIED" : "UNAVAILABLE";
+    throw sourceError(code, `酷狗请求失败 (HTTP ${response.status})`);
+  }
+  try {
+    const data = await response.json();
+    if (data && typeof data === "object" && !Array.isArray(data)) return data;
+  } catch {}
+  throw sourceError("INVALID_RESPONSE", "酷狗响应格式异常");
+}
+
+function plain(value) {
+  return String(value || "").replace(/<\/?(?:em|emphasis|b|font)(?:\s[^>]*)?>/gi, "").replace(/&amp;/g, "&").trim();
+}
+
+function recordingMetadata(item) {
+  const info = {};
+  const published = /^([1-9]\d{3})[-/]/.exec(item.PublishDate || "");
+  if (published) info.releaseYear = Number(published[1]);
+  const isrc = item.ISRC || item.Isrc;
+  if (typeof isrc === "string" && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(isrc)) info.isrc = isrc.toUpperCase();
+  if (typeof item.Language === "string" && item.Language.trim()) info.language = item.Language.trim();
+  if (typeof item.Genre === "string" && item.Genre.trim()) info.genre = item.Genre.trim();
+  return info;
+}
+
+// Public discussion is bound to a file hash, including after restart. Never
+// use an album or a same-title search result as the recording identity.
+async function comments(id, { limit, cursor }) {
+  const hash = normalizeHash(id);
+  if (!hash) throw sourceError("NOT_FOUND", "无效的酷狗歌曲 ID");
+  const page = Number(cursor ?? 1);
+  if (!Number.isInteger(page) || page < 1 || page > 20 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw sourceError("INVALID_RESPONSE", "酷狗评论分页参数异常");
+  }
+  const clienttime = Math.floor(Date.now() / 1000);
+  const mid = Array.from(api.crypto.randomBytes(19), b => String(b % 100).padStart(2, "0")).join("");
+  const params = signedQuery({
+    appid: 1005, clientver: 11430, clienttime, mid, uuid: "-", dfid: "-", ver: 10,
+    code: "fc4be23b4e972707f36b8a828a93ba8a", mixsongid: 0, extdata: hash, schash: hash,
+    p: page, pagesize: limit, ret_images: 0, reply_version: 3,
+  }, false);
+  const result = await readJSON(await fetch(`https://gateway.kugou.com/r/v1/rank/newest?${params}`, {
+    redirect: "manual", headers: { "x-router": "m.comment.service.kugou.com", mid, clienttime: String(clienttime), dfid: "-" },
+  }));
+  if (Number(result.status) !== 1) throw sourceError("UNAVAILABLE", "酷狗评论暂不可用");
+  if (!Array.isArray(result.list) || (result.current_page != null && Number(result.current_page) !== page)) {
+    throw sourceError("INVALID_RESPONSE", "酷狗评论分页异常");
+  }
+  const items = [];
+  for (const row of result.list.slice(0, limit)) {
+    if (normalizeHash(row?.hash) !== hash || typeof row.content !== "string" || !row.content.trim()) continue;
+    if (!(typeof row.id === "string" || Number.isSafeInteger(row.id)) || !/^[1-9]\d*$/.test(row.id)) continue;
+    const time = Date.parse(String(row.addtime || "").replace(" ", "T") + "+08:00");
+    const likes = Number(row.like?.likenum ?? row.like?.count);
+    items.push({ id: String(row.id), author: String(row.user_name || ""), text: row.content,
+      timeMs: Number.isSafeInteger(time) ? time : 0, likes: Number.isSafeInteger(likes) && likes > 0 ? likes : 0 });
+  }
+  if (!items.length && result.list.length) throw sourceError("INVALID_RESPONSE", "无法确认酷狗评论所属曲目");
+  return items.length && page < 20 && page * limit < Number(result.count) ? { items, nextCursor: String(page + 1) } : { items };
+}
+
+// The plugin runtime has no guaranteed atob/TextDecoder. Bound the decoded
+// payload before parsing, and reject invalid UTF-8 instead of guessing.
+function parseLyrics(content) {
+  if (typeof content !== "string" || content.length > 262144) throw sourceError("INVALID_RESPONSE", "酷狗歌词内容异常");
+  const data = content.replace(/\s/g, "");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 === 1) throw sourceError("INVALID_RESPONSE", "酷狗歌词编码异常");
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let bits = 0, value = 0, encoded = "";
+  for (const c of data) {
+    if (c === "=") break;
+    value = (value << 6) | alphabet.indexOf(c);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      encoded += "%" + ((value >> bits) & 255).toString(16).padStart(2, "0");
+    }
+  }
+  let text;
+  try { text = decodeURIComponent(encoded); } catch { throw sourceError("INVALID_RESPONSE", "酷狗歌词编码异常"); }
+  const timed = [], plain = [];
+  const offset = Number(text.match(/\[offset:([+-]?\d+)\]/i)?.[1]) || 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^\[[a-z]+:/i.test(line)) continue;
+    const times = [];
+    const words = line.replace(/\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g, (_, minutes, seconds, fraction = "") => {
+      times.push(Number(minutes) * 60000 + Number(seconds) * 1000 + Number(fraction.padEnd(3, "0")));
+      return "";
+    }).trim();
+    if (!words) continue;
+    if (!times.length) plain.push({ timeMs: 0, text: words });
+    for (const time of times) timed.push({ timeMs: Math.max(0, time - offset), text: words });
+    if (timed.length + plain.length > 5000) throw sourceError("INVALID_RESPONSE", "酷狗歌词行数异常");
+  }
+  const lines = timed.length ? timed.sort((a, b) => a.timeMs - b.timeMs) : plain;
+  return lines.length ? { source: "酷狗音乐", synced: !!timed.length, lines } : null;
+}
+
+async function lyrics(track) {
+  const hash = normalizeHash(String(track?.id || "").split(":").pop());
+  if (!hash) return null;
+  const duration = Number.isSafeInteger(track.durationMs) && track.durationMs > 0 ? track.durationMs : 0;
+  const request = async path => readJSON(await fetch("https://lyrics.kugou.com" + path, {
+    redirect: "manual", headers: { "User-Agent": USER_AGENT, Referer: KUGOU_REFERER },
+  }));
+  const data = await request(`/v1/search?hash=${hash}&duration=${duration}&appid=1005&clientver=11430&lrctxt=1&man=no&keyword=`);
+  if (!Array.isArray(data.candidates)) {
+    if (Number(data.status) === 0) return null;
+    throw sourceError("INVALID_RESPONSE", "酷狗歌词列表异常");
+  }
+  const rows = data.candidates.filter(row => row && (!row.hash || normalizeHash(row.hash) === hash) &&
+    /^[1-9]\d*$/.test(row.id) && typeof row.accesskey === "string" && row.accesskey &&
+    (!duration || !Number(row.duration) || Math.abs(Number(row.duration) - duration) <= 10000));
+  const gap = row => row.duration && duration ? Math.abs(Number(row.duration) - duration) : Infinity;
+  const chosen = rows.sort((a, b) => gap(a) - gap(b))[0];
+  if (!chosen) return null;
+  const result = await request(`/download?ver=1&client=android&fmt=lrc&charset=utf8&id=${chosen.id}&accesskey=${encodeURIComponent(chosen.accesskey)}`);
+  if (result.id != null && String(result.id) !== String(chosen.id)) throw sourceError("INVALID_RESPONSE", "酷狗歌词不匹配");
+  if (!result.content && Number(result.status) === 0) return null;
+  return parseLyrics(result.content);
+}
+
+async function searchKugou(query, roam = false, options) {
   const q = String(query || "").trim();
   if (!q) return [];
+  const page = Number(options?.cursor ?? 1);
+  const size = roam ? 50 : Math.min(options?.limit ?? 10, 10);
+  if (!Number.isInteger(page) || page < 1 || page > 20 || !Number.isInteger(size) || size < 1) {
+    throw sourceError("INVALID_RESPONSE", "酷狗搜索分页参数异常");
+  }
   const url =
     `${SEARCH_URL}?keyword=${encodeURIComponent(q)}` +
-    `&page=1&pagesize=${roam ? 50 : 10}&platform=WebFilter&userid=0&clientver=2000&iscorrection=1&privilege_filter=0&filter=10`;
+    `&page=${page}&pagesize=${size}&platform=WebFilter&userid=0&clientver=2000&iscorrection=1&privilege_filter=0&filter=10`;
   const res = await fetch(url, {
     headers: {
       "User-Agent": USER_AGENT,
@@ -175,14 +309,10 @@ async function searchKugou(query, roam = false) {
       Referer: KUGOU_REFERER,
     },
   });
-  if (!res.ok) {
-    throw new Error(`酷狗搜索请求失败 (HTTP ${res.status})`);
-  }
-  const data = await res.json();
-  if (!data || Number(data.status) !== 1) {
-    throw new Error(data && data.error_msg ? String(data.error_msg) : "酷狗搜索返回异常");
-  }
-  const lists = data.data && Array.isArray(data.data.lists) ? data.data.lists : [];
+  const data = await readJSON(res);
+  if (Number(data.status) !== 1) throw sourceError("UNAVAILABLE", "酷狗搜索暂不可用");
+  if (!Array.isArray(data.data?.lists)) throw sourceError("INVALID_RESPONSE", "酷狗搜索结果格式异常");
+  const lists = data.data.lists;
   const seen = new Set();
   const tracks = [];
   const session = await getSession();
@@ -191,7 +321,7 @@ async function searchKugou(query, roam = false) {
     // The anonymous playback endpoint accepts privilege 8 even when
     // PayType is nonzero. Privilege 10 requires payment.
     const hash = normalizeHash(item.FileHash);
-    const title = String(item.SongName || "").trim();
+    const title = plain(item.SongName);
     if (!hash || !title || seen.has(hash)) continue;
     if (Number(item.Privilege) === 10) {
       if (restricted.size >= 1024) restricted.delete(restricted.values().next().value);
@@ -202,8 +332,8 @@ async function searchKugou(query, roam = false) {
     }
     seen.add(hash);
     const durSec = Number(item.Duration) || 0;
-    const art = artworkURL(item.Image);
-    const albumName = String(item.AlbumName || "").trim();
+    const art = artworkURL(item.Image || item.AlbumImage);
+    const albumName = plain(item.AlbumName);
     const track = {
       id: hash,
       title,
@@ -211,14 +341,15 @@ async function searchKugou(query, roam = false) {
       durationMs: durSec > 0 ? Math.round(durSec * 1000) : 0,
       artwork: art ? [{ url: art, width: 480, height: 480 }] : [],
     };
-    const published = /^([1-9]\d{3})-/.exec(item.PublishDate || "");
-    if (published) track.releaseYear = Number(published[1]);
+    Object.assign(track, recordingMetadata(item));
     if (albumName) {
       track.album = { name: albumName };
     }
     tracks.push(track);
   }
-  return tracks;
+  if (!options) return tracks;
+  const more = data.data.total == null ? lists.length === size : page * size < Number(data.data.total);
+  return more && page < 20 && tracks.length ? { tracks, nextCursor: String(page + 1) } : { tracks };
 }
 
 async function resolveKugou(track) {
@@ -257,6 +388,7 @@ async function resolveKugou(track) {
     throw new Error("酷狗返回了其他曲目的音频");
   }
   let audioUrl = upgradeHttps(data.url);
+  if (!audioUrl.startsWith("https://")) audioUrl = "";
   if (!audioUrl && Array.isArray(data.backup_url)) {
     for (const candidate of data.backup_url) {
       const u = upgradeHttps(candidate);
@@ -271,9 +403,11 @@ async function resolveKugou(track) {
     throw new Error(reason);
   }
   const durSec = Number(data.timeLength) || 0;
+  const kbps = Number(data.bitRate);
   return {
     url: audioUrl,
     mimeType: mimeForExt(data.extName, audioUrl),
+    ...(Number.isInteger(kbps) && kbps > 0 && kbps <= 10000 ? { qualityReport: { kbps } } : {}),
     headers: { Referer: KUGOU_REFERER },
     trackId: idStr,
     title: String(data.songName || (track && track.title) || "").trim() || undefined,
@@ -293,7 +427,7 @@ export default function activate(host) {
       status: async () => {
         const session = await getSession();
         if (!session) return { signedIn: false };
-        return { signedIn: true, name: session.name, benefit: session.vip ? "VIP" : "" };
+        return { signedIn: true, id: String(session.userid), name: session.name, benefit: session.vip ? "VIP" : "" };
       },
       signOut: async () => {
         pendingQR = null;
@@ -302,7 +436,8 @@ export default function activate(host) {
       qr: { start: startQR, poll: pollQR },
     },
     availabilityBatch,
-    search: (query) => searchKugou(query),
+    search: (query, options) => searchKugou(query, false, options),
+    lyrics, comments,
     async radio(track) {
       const artist = track?.artists?.[0]?.name?.trim();
       if (!artist) return [];
