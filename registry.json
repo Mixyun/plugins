@@ -54,7 +54,7 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "author": "Shizuku11451",
       "description": "接入 QQ 音乐扫码登录、自建歌单、我喜欢、搜索、音频播放与歌词服务。",
       "source": "qqmusic",
@@ -66,8 +66,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "e48a6d874acc818e7eff0b343f6736e59bc2054d2e8b8f36b8a00ffb608ce850",
-        "index.js": "de2c701dbf03ea8731cbfeed8ba0f7fa5ec42f341ddb58d5ab7725f5915f2688",
+        "plugin.json": "db7ee83be710715dc62dac8fffbf66ad067b930df0b5104c3dd1c5a1b1e4eb04",
+        "index.js": "612bccee056b499784ea3dc3e096e529fe8e48afc4b0bfb257d255b9735adfec",
         "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [
@@ -106,7 +106,7 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "author": "Shizuku11451",
       "description": "接入网易云音乐搜索、音质解析、歌词、专辑歌单、漫游、扫码登录与逐次确认的单曲收藏。",
       "source": "netease",
@@ -118,8 +118,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "643e0f8a7fc68c905847f9a64add209ce65953b2a1ecd49a5a7e9ffb44f4960b",
-        "index.js": "3d4c2b080d00ae66befae7ad6d33a991e11ff0dbb63c5d3abb74340ec55ded94",
+        "plugin.json": "f59a0b5399bad83f2eb5dc6ce4830accfd0baf5a2b1b07b1438487a35f94b398",
+        "index.js": "255718945085fb58fe2fe93de6750f4dd347c4fdcea3a6ca83d341b6c1a30737",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [
