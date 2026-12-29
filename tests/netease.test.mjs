@@ -672,3 +672,18 @@ test("netease reports authentication, throttling and invalid responses", async t
   response = jsonResponse({ code: 200, result: { songs: [] } });
   assert.deepEqual(await source.search("test"), []);
 });
+
+test("NetEase advances by raw search rows and stops at songCount", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const pages = [[SONG, { ...SONG, id: null }], [{ ...SONG, id: 123 }]];
+  t.mock.method(globalThis, "fetch", async () => jsonResponse({ code: 200, result: { songs: pages.shift(), songCount: 3 } }));
+  const first = await source.search("test", { limit: 2 });
+  assert.equal(first.nextCursor, "2");
+  assert.equal(first.tracks.length, 1);
+  const last = await source.search("test", { limit: 2, cursor: first.nextCursor });
+  assert.equal(last.tracks[0].id, "123");
+  assert.equal(last.nextCursor, undefined);
+  await assert.rejects(source.search("test", { cursor: "-1" }), { code: "INVALID_RESPONSE" });
+});

@@ -316,8 +316,8 @@ async function songDetails(ids, roam = false) {
   return out;
 }
 
-async function searchKind(query, kind, limit) {
-  const params = { s: query, type: kind, limit, offset: 0 };
+async function searchKind(query, kind, limit, offset) {
+  const params = { s: query, type: kind, limit, offset };
   try {
     return await callWeapi("/cloudsearch/get/web", params);
   } catch (err) {
@@ -326,17 +326,30 @@ async function searchKind(query, kind, limit) {
   }
 }
 
-async function searchSongs(query) {
-  const r = await searchKind(query, 1, 30);
-  const songs = (r.result && r.result.songs) || [];
-  if (songs.length > 0 && !songs[0].al) {
+async function searchSongs(query, options) {
+  const limit = Math.min(options?.limit ?? 30, 30);
+  const offset = Number(options?.cursor ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1) {
+    throw sourceError("INVALID_RESPONSE", "网易云音乐搜索分页参数异常");
+  }
+  const r = await searchKind(query, 1, limit, offset);
+  const songs = r.result?.songs ?? [];
+  if (!Array.isArray(songs)) throw sourceError("INVALID_RESPONSE", "网易云音乐搜索结果格式异常");
+  let tracks;
+  if (songs.length > 0 && !songs[0]?.al) {
     try {
-      return await songDetails(songs.map((s) => s.id));
+      tracks = await songDetails(songs.map((s) => s.id));
     } catch {
-      // fall back to the partial search rows
+      // Fall back to the partial search rows.
     }
   }
-  return toTracks(songs);
+  tracks ??= toTracks(songs);
+  // Local lyrics and roam lookups only consume the first array of tracks.
+  if (!options) return tracks;
+  const next = offset + songs.length;
+  const total = r.result?.songCount;
+  const more = total != null ? next < Number(total) : songs.length === limit;
+  return more && tracks.length ? { tracks, nextCursor: String(next) } : { tracks };
 }
 
 async function suggestions(input) {
