@@ -95,6 +95,28 @@ function eapiForm(path, body) {
   return "params=" + bytesToHex(new Uint8Array(out)).toUpperCase();
 }
 
+function sourceError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+async function readResponse(res, sess) {
+  if (res.status === 401) throw sess
+    ? sourceError("AUTH_EXPIRED", "登录状态已过期，请重新扫码登录网易云音乐")
+    : sourceError("AUTH_REQUIRED", "请先登录网易云音乐");
+  if (res.status === 403) throw sourceError("PERMISSION_DENIED", "网易云音乐拒绝了访问请求");
+  if (res.status === 429) throw sourceError("RATE_LIMITED", "网易云音乐请求过于频繁，请稍后再试");
+  if (res.status >= 500) throw sourceError("UNAVAILABLE", "网易云音乐服务暂时不可用 (HTTP " + res.status + ")");
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw sourceError("INVALID_RESPONSE", "网易云音乐返回了无法解析的响应 (HTTP " + res.status + ")");
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw sourceError("INVALID_RESPONSE", "网易云音乐响应格式异常");
+  return { json, res };
+}
+
 async function postWeapi(path, params, options = {}) {
   const bodyObj = { ...(params || {}), csrf_token: "" };
   const form = weapiForm(JSON.stringify(bodyObj));
@@ -111,14 +133,7 @@ async function postWeapi(path, params, options = {}) {
     },
     body: form,
   });
-  const text = await res.text();
-  let json;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new Error("网易云音乐返回了无法解析的响应 (HTTP " + res.status + ")");
-  }
-  return { json, res };
+  return readResponse(res, sess);
 }
 
 async function postEapi(path, params, options = {}) {
@@ -139,20 +154,14 @@ async function postEapi(path, params, options = {}) {
     },
     body: form,
   });
-  const text = await res.text();
-  let json;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new Error("网易云音乐返回了无法解析的响应 (HTTP " + res.status + ")");
-  }
-  return { json, res };
+  return readResponse(res, sess);
 }
 
 function checkCode(json, path) {
   const code = Number(json && json.code);
   if (code === 200) return json;
-  if (code === 301) throw new Error("登录状态已过期，请重新扫码登录网易云音乐");
+  if (code === 429) throw sourceError("RATE_LIMITED", "网易云音乐请求过于频繁，请稍后再试");
+  if (code === 301) throw sourceError("AUTH_EXPIRED", "登录状态已过期，请重新扫码登录网易云音乐");
   const msg = (json && (json.message || json.msg)) || ("code " + code);
   throw new Error("网易云音乐拒绝了请求 " + path + ": " + msg);
 }
@@ -311,7 +320,8 @@ async function searchKind(query, kind, limit) {
   const params = { s: query, type: kind, limit, offset: 0 };
   try {
     return await callWeapi("/cloudsearch/get/web", params);
-  } catch {
+  } catch (err) {
+    if (["RATE_LIMITED", "AUTH_EXPIRED", "AUTH_REQUIRED", "PERMISSION_DENIED"].includes(err?.code)) throw err;
     return await callWeapi("/search/get", params);
   }
 }
@@ -356,7 +366,7 @@ async function suggestions(input) {
 async function openAlbum(id) {
   const r = await callWeapi("/v1/album/" + id, {});
   const a = toAlbum(r.album);
-  if (!a) throw new Error("网易云音乐未找到该专辑");
+  if (!a) throw sourceError("NOT_FOUND", "网易云音乐未找到该专辑");
   a.tracks = toTracks(r.songs || []);
   for (const t of a.tracks) {
     if (a.artwork.length) t.artwork = a.artwork;
@@ -368,7 +378,7 @@ async function openAlbum(id) {
 async function openArtist(id) {
   const r = await callWeapi("/v1/artist/" + id, {});
   const a = toArtist(r.artist);
-  if (!a) throw new Error("网易云音乐未找到该歌手");
+  if (!a) throw sourceError("NOT_FOUND", "网易云音乐未找到该歌手");
   a.topTracks = toTracks(r.hotSongs || []);
   try {
     const al = await callWeapi("/artist/albums/" + id, { limit: 50, offset: 0, total: true });
@@ -390,7 +400,7 @@ async function openPlaylist(id) {
   }
   const r = await callWeapi("/v6/playlist/detail", { id, n: 100000, s: 8 });
   const p = toPlaylist(r.playlist);
-  if (!p) throw new Error("网易云音乐未找到该歌单");
+  if (!p) throw sourceError("NOT_FOUND", "网易云音乐未找到该歌单");
   const ids = ((r.playlist && r.playlist.trackIds) || []).map((t) => t.id);
   if (ids.length > 5000) ids.length = 5000;
   if (ids.length > 0) p.tracks = await songDetails(ids);
@@ -475,7 +485,7 @@ async function personalPlaylists() {
 
 async function loadDailyPlaylist() {
   const pinned = await session();
-  if (!pinned) throw new Error("请先登录网易云音乐");
+  if (!pinned) throw sourceError("AUTH_REQUIRED", "请先登录网易云音乐");
   const path = "/v3/discovery/recommend/songs";
   const { json } = await postWeapi(path, {}, { pinned });
   if (sessionCache !== pinned) throw new Error("网易云音乐账号已变更，请刷新首页");
@@ -523,7 +533,7 @@ async function setLiked(id, liked, expectedAccount) {
     throw new Error("无效的网易云歌曲或收藏状态");
   }
   const pinned = await session();
-  if (!pinned) throw new Error("请重新扫码登录网易云音乐");
+  if (!pinned) throw sourceError("AUTH_REQUIRED", "请重新扫码登录网易云音乐");
   const me = await accountForSession(pinned);
   if (!me.signedIn || !me.id || me.id !== expectedAccount || sessionCache !== pinned) {
     throw new Error("网易云音乐账号已变更，请重新确认收藏操作");
@@ -537,7 +547,15 @@ async function setLiked(id, liked, expectedAccount) {
   // first 5,000 tracks and cannot establish that a song is absent.
   if (sessionCache !== pinned) throw new Error("网易云音乐账号已变更，请刷新收藏");
   const readPath = "/song/like/get";
-  const result = await postWeapi(readPath, { uid: me.id }, { pinned });
+  // A failed read leaves the write outcome unknown. Preserve the transport
+  // category without encouraging another write.
+  let result;
+  try {
+    result = await postWeapi(readPath, { uid: me.id }, { pinned });
+  } catch (err) {
+    if (err?.code) throw sourceError(err.code, "无法确认网易云音乐收藏状态，请刷新收藏");
+    throw err;
+  }
   if (!result.res.ok || sessionCache !== pinned) throw new Error("无法确认网易云音乐收藏状态，请刷新收藏");
   const { ids } = checkCode(result.json, readPath);
   if (!Array.isArray(ids) || !ids.every(validSongID) || ids.some(value => String(value) === id) !== liked) {
@@ -770,19 +788,19 @@ async function songAudio(native, level) {
   const r = await postEapi("/song/enhance/player/url/v1", { ids: "[" + native + "]", level, encodeType: "flac" });
   const json = r.json;
   if (Number(json.code) !== 200) {
-    if (Number(json.code) === 301) throw new Error("登录状态已过期，请重新扫码登录网易云音乐");
+    if (Number(json.code) === 301) throw sourceError("AUTH_EXPIRED", "登录状态已过期，请重新扫码登录网易云音乐");
     const msg = json.message || json.msg || ("code " + json.code);
     throw new Error("网易云音乐拒绝了请求: " + msg);
   }
   const d = json.data && json.data[0];
-  if (!d) throw new Error("unavailable");
+  if (!d) throw sourceError("UNAVAILABLE", "unavailable");
   if (Number(d.code) !== 0 && Number(d.code) !== 200) throw new Error("refused: code " + d.code);
   if (d.id && String(d.id) !== String(native)) throw new Error("other-recording");
   if (d.freeTrialInfo && d.freeTrialInfo !== null && String(d.freeTrialInfo).trim() !== "" && String(d.freeTrialInfo) !== "null") {
-    throw new Error("unavailable");
+    throw sourceError("UNAVAILABLE", "unavailable");
   }
   const url = String(d.url || "").trim().replace(/^http:\/\//i, "https://");
-  if (!url) throw new Error("unavailable");
+  if (!url) throw sourceError("UNAVAILABLE", "unavailable");
   let typ = String(d.type || d.encodeType || "").trim().toLowerCase();
   if (!mimeFor(typ)) throw new Error("unknown-audio-format");
   const reported = String(d.level || "").trim().toLowerCase();
@@ -794,7 +812,7 @@ async function songAudio(native, level) {
     else actual = "standard";
   }
   if (!LEVEL_RANK[actual]) throw new Error("unknown-audio-level");
-  if ((actual === "lossless" || actual === "hires") && typ !== "flac") throw new Error("unavailable");
+  if ((actual === "lossless" || actual === "hires") && typ !== "flac") throw sourceError("UNAVAILABLE", "unavailable");
   return { url, mimeType: mimeFor(typ), level: actual, reported, bitrate: Number(d.br) || 0, size: Number(d.size) || 0, expiresIn: Number(d.expi) || 1200 };
 }
 
@@ -828,7 +846,7 @@ async function resolveTrack(track, options) {
     const nextRank = i + 1 < levels.length ? LEVEL_RANK[levels[i + 1]] : 0;
     if (i + 1 === levels.length || rank >= nextRank) break;
   }
-  if (!best) throw lastErr || new Error("网易云音乐暂无可播放的音频流");
+  if (!best) throw lastErr || sourceError("UNAVAILABLE", "网易云音乐暂无可播放的音频流");
   // The ranking fallback above may infer a level. Only report explicit metadata.
   const tier = { standard: "standard", higher: "high", exhigh: "high", lossless: "lossless", hires: "hires" }[best.reported];
   const kbps = Math.round(best.bitrate / 1000);

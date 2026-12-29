@@ -190,7 +190,7 @@ async function startQR() {
   const key = cookies(response).qrsig;
   if (!response.ok || !key) throw new Error("QQ 登录二维码获取失败");
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > 32768 || bytes[0] !== 137 || bytes[1] !== 80) throw new Error("QQ 登录二维码格式异常");
+  if (bytes.length > 32768 || bytes[0] !== 137 || bytes[1] !== 80) throw sourceError("INVALID_RESPONSE", "QQ 登录二维码格式异常");
   pendingKey = key;
   return { key, png: btoa(String.fromCharCode(...bytes)) };
 }
@@ -293,7 +293,7 @@ async function gatewayRequest(module, method, param, session) {
 async function playlists(session) {
   if (!session) return [];
   const data = await gatewayRequest("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin", { uin: session.uin }, session);
-  if (data.bFinish === false || data.bFinish === 0) throw new Error("QQ 音乐歌单列表返回不完整");
+  if (data.bFinish === false || data.bFinish === 0) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单列表返回不完整");
   const lists = [];
   for (const item of data.v_playlist || []) {
     const tid = String(item.tid || item.dissid || item.id || "");
@@ -314,12 +314,12 @@ async function openPlaylist(id) {
   const session = await currentSession();
   if (!session) {
     if (id === undefined) return [];
-    throw new Error("请先登录 QQ 音乐");
+    throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
   }
   const lists = await playlists(session);
   const liked = id === undefined;
   const list = lists.find((entry) => liked ? entry.dirid === 201 : entry.id === id);
-  if (!list && !(liked && session.euin)) throw new Error("QQ 音乐当前账号找不到该歌单");
+  if (!list && !(liked && session.euin)) throw sourceError("NOT_FOUND", "QQ 音乐当前账号找不到该歌单");
   const target = list ? { disstid: Number(list.id.split(".")[2]), dirid: list.dirid }
     : { disstid: 0, dirid: 201, enc_host_uin: session.euin };
   const songs = [];
@@ -336,7 +336,11 @@ async function openPlaylist(id) {
     }
     if (!page.length) break;
   }
-  throw new Error("QQ 音乐歌单分页异常或超过曲库上限");
+  throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页异常或超过曲库上限");
+}
+
+function sourceError(code, message) {
+  return Object.assign(new Error(message), { code });
 }
 
 async function postGateway(body, session) {
@@ -358,9 +362,18 @@ async function postGateway(body, session) {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error(`QQ 音乐网关请求失败 (HTTP ${res.status})`);
+    const code = res.status === 429 ? "RATE_LIMITED"
+      : res.status === 401 ? (session ? "AUTH_EXPIRED" : "AUTH_REQUIRED")
+      : res.status === 403 ? "PERMISSION_DENIED" : "UNAVAILABLE";
+    throw sourceError(code, `QQ 音乐网关请求失败 (HTTP ${res.status})`);
   }
-  return res.json();
+  try {
+    const data = await res.json();
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
+    return data;
+  } catch {
+    throw sourceError("INVALID_RESPONSE", "QQ 音乐网关返回了无法解析的响应");
+  }
 }
 
 function releaseYear(date) {
@@ -413,7 +426,10 @@ async function searchQQMusic(query) {
       },
     },
   });
-  if (!data || Number(data.code) !== 0 || !data.req || Number(data.req.code) !== 0) {
+  if (data.code == null || (Number(data.code) === 0 && data.req?.code == null)) {
+    throw sourceError("INVALID_RESPONSE", "QQ 音乐搜索响应格式异常");
+  }
+  if (Number(data.code) !== 0 || Number(data.req.code) !== 0) {
     throw new Error("QQ 音乐搜索被拒绝或返回异常");
   }
   const items =
@@ -575,7 +591,7 @@ async function resolveQQMusic(track, options) {
     }
   }
   if (!found || !found.url) {
-    throw new Error("QQ 音乐暂无可播放的完整音频（可能需要付费或登录）");
+    throw sourceError("UNAVAILABLE", "QQ 音乐暂无可播放的完整音频（可能需要付费或登录）");
   }
   return {
     url: found.url,

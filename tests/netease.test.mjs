@@ -641,7 +641,7 @@ test("NetEase never repeats a write when its confirmation is inconclusive", asyn
   read = () => jsonResponse({ code: 301 });
   await assert.rejects(set(false), /已过期/);
   read = () => ({ ...jsonResponse({ code: 200, ids: [] }), ok: false, status: 503 });
-  await assert.rejects(set(false), /无法确认/);
+  await assert.rejects(set(false), { code: "UNAVAILABLE", message: /无法确认/ });
   read = () => { throw new Error("offline"); };
   await assert.rejects(set(false), /offline/);
   read = async () => {
@@ -650,4 +650,25 @@ test("NetEase never repeats a write when its confirmation is inconclusive", asyn
   };
   await assert.rejects(set(false), /无法确认/);
   assert.equal(writes, 10);
+});
+
+test("netease reports authentication, throttling and invalid responses", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  let calls = 0;
+  let response = jsonResponse({ code: 301 });
+  t.mock.method(globalThis, "fetch", async () => { calls++; return response; });
+  await assert.rejects(source.search("test"), { code: "AUTH_EXPIRED" });
+  response = { status: 429 };
+  await assert.rejects(source.search("test"), { code: "RATE_LIMITED" });
+  response = { status: 401 };
+  await assert.rejects(source.search("test"), { code: "AUTH_REQUIRED" });
+  response = { status: 403 };
+  await assert.rejects(source.search("test"), { code: "PERMISSION_DENIED" });
+  assert.equal(calls, 4, "don't retry a second endpoint after authentication errors or throttling");
+  response = { status: 200, text: async () => "invalid" };
+  await assert.rejects(source.search("test"), { code: "INVALID_RESPONSE" });
+  response = jsonResponse({ code: 200, result: { songs: [] } });
+  assert.deepEqual(await source.search("test"), []);
 });

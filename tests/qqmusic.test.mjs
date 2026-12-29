@@ -261,3 +261,22 @@ test("QQ availability matches returned MIDs and rejects trial audio", async (t) 
     { id: ids[1], state: "preview" }, { id: ids[0], state: "playable" },
   ]);
 });
+
+test("qqmusic reports gateway and account errors separately", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  let response;
+  t.mock.method(globalThis, "fetch", async () => response);
+  await assert.rejects(source.playlist("list.1.2"), { code: "AUTH_REQUIRED" });
+  for (const [status, code] of [[401, "AUTH_REQUIRED"], [429, "RATE_LIMITED"], [403, "PERMISSION_DENIED"], [503, "UNAVAILABLE"]]) {
+    response = { ok: false, status };
+    await assert.rejects(source.search("test"), { code });
+  }
+  response = { ok: true, json: async () => { throw new SyntaxError("invalid"); } };
+  await assert.rejects(source.search("test"), { code: "INVALID_RESPONSE" });
+  response = { ok: true, json: async () => ({ code: 0 }) };
+  await assert.rejects(source.search("test"), { code: "INVALID_RESPONSE" });
+  response = { ok: true, json: async () => ({ code: 0, req: { code: 0 } }) };
+  assert.deepEqual(await source.search("test"), []);
+});
