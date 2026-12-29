@@ -20,6 +20,7 @@ let api = null;
 let deviceId = "";
 let sessionCache = undefined;
 let dailyPlaylist = null;
+let sessionRevision = 0;
 
 function bytesToBinary(bytes) {
   let s = "";
@@ -50,13 +51,21 @@ function randomDeviceId() {
 
 async function session() {
   if (sessionCache === undefined) {
+    const revision = sessionRevision;
+    let stored;
     try {
-      sessionCache = (await api.storage.get("musicU")) || "";
+      stored = await api.storage.get("musicU");
     } catch {
-      sessionCache = "";
+      stored = "";
     }
+    // A delayed storage read must not restore credentials after sign-out.
+    if (revision === sessionRevision && sessionCache === undefined) sessionCache = stored || "";
   }
   return sessionCache;
+}
+
+function checkSession(pinned, revision) {
+  if (revision !== sessionRevision || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "账号已变更，请刷新");
 }
 
 async function signIn(musicU) {
@@ -294,21 +303,36 @@ function toPlaylist(p, userId = "") {
     saved: Boolean(p.subscribed),
     url: ORIGIN + "/#/playlist?id=" + p.id,
   };
-  if (p.creator && p.creator.nickname) {
-    out.owner = String(p.creator.nickname);
-    out.mine = Boolean(userId) && String(p.creator.userId) === String(userId);
-  }
+  if (p.creator?.nickname) out.owner = String(p.creator.nickname);
+  if (userId) out.mine = String(ownerID(p)) === String(userId);
   return out;
 }
 
+// Detail rows may be unordered, duplicated or unrelated to the request.
+// Fetch each missing ID once, then replay the original playlist positions.
+async function orderedTracks(ids, pinned, embedded = [], roam = false) {
+  const byID = new Map(embedded.filter(t => t.title).map(t => [t.id, t]));
+  const keys = ids.map(String);
+  const missing = [...new Set(keys.filter(id => !byID.has(id)))];
+  for (const track of await songDetails(missing, roam, pinned)) {
+    if (track.title && !byID.has(track.id)) byID.set(track.id, track);
+  }
+  const tracks = keys.map(id => byID.get(id)).filter(Boolean);
+  if (ids.length && !tracks.length && !roam) throw sourceError("INVALID_RESPONSE", "网易云音乐未返回歌曲详情");
+  return tracks;
+}
+
 async function songDetails(ids, roam = false, pinned) {
+  const revision = sessionRevision;
   const out = [];
   for (let start = 0; start < ids.length; start += 500) {
     const batch = ids.slice(start, start + 500);
     const c = JSON.stringify(batch.map((id) => ({ id: Number(id) })));
     const path = "/v3/song/detail";
     const r = checkCode((await postWeapi(path, { c }, { pinned })).json, path);
-    let songs = r.songs || [];
+    if (pinned !== undefined) checkSession(pinned, revision);
+    if (!Array.isArray(r.songs)) throw sourceError("INVALID_RESPONSE", "网易云音乐歌曲详情异常");
+    let songs = r.songs;
     if (roam) {
       const unavailable = new Set();
       for (const p of r.privileges || []) {
@@ -435,30 +459,37 @@ async function openArtist(id) {
 // snapshots for retries and overlapping reads; never retain credentials.
 const playlistSnapshots = new Map();
 let playlistSerial = 0;
-let playlistSession = 0;
 
 function clearPlaylists() {
   playlistSnapshots.clear();
-  playlistSession++;
+  likedList = undefined;
+  sessionRevision++;
 }
 
 async function playlistPage(id, { limit, cursor }) {
-  const revision = playlistSession;
+  const revision = sessionRevision;
   const pinned = await session();
+  checkSession(pinned, revision);
   let header, snapshot, serial, offset = 0;
   let embedded = [];
   if (cursor === undefined) {
     if (id.startsWith("daily-")) {
-      const daily = await openPlaylist(id);
+      const daily = dailyPlaylist || await loadDailyPlaylist();
+      if (daily?.id !== id) throw new Error("每日推荐已更新，请刷新首页");
       header = { ...daily, tracks: [] };
       snapshot = { id, rows: daily.tracks.slice(0, 5000) };
     } else {
       if (!validSongID(id)) throw sourceError("NOT_FOUND", "无效的网易云歌单 ID");
       const path = "/v6/playlist/detail";
-      const { json } = await postWeapi(path, { id, n: limit, s: 0 }, { pinned });
+      const { json } = await postWeapi(path, { id, n: Math.min(limit, 100), s: 0 }, { pinned });
       const { playlist } = checkCode(json, path);
       header = toPlaylist(playlist);
-      if (!header || header.id !== id) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单不匹配");
+      if (!header) throw sourceError("NOT_FOUND", "网易云音乐未找到该歌单");
+      if (header.id !== id) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单不匹配");
+      if ((playlist.trackIds != null && !Array.isArray(playlist.trackIds)) ||
+          (playlist.tracks != null && !Array.isArray(playlist.tracks))) {
+        throw sourceError("INVALID_RESPONSE", "网易云音乐歌单格式异常");
+      }
       const ids = playlist.trackIds?.slice(0, 5000).map(row => row?.id);
       if (ids?.length) {
         if (!ids.every(validSongID)) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单歌曲 ID 异常");
@@ -480,20 +511,15 @@ async function playlistPage(id, { limit, cursor }) {
   }
   const count = (snapshot.ids || snapshot.rows).length;
   if (offset && offset >= count) throw sourceError("UNAVAILABLE", "请刷新歌单");
-  if (revision !== playlistSession || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  checkSession(pinned, revision);
   const next = Math.min(offset + limit, count);
   let tracks;
   if (snapshot.ids) {
-    const ids = snapshot.ids.slice(offset, next);
-    const byID = new Map(embedded.filter(t => t.title).map(t => [t.id, t]));
-    const missing = ids.filter(id => !byID.has(String(id)));
-    for (const t of await songDetails(missing, false, pinned)) byID.set(t.id, t);
-    tracks = ids.map(id => byID.get(String(id))).filter(Boolean);
-    if (!tracks.length) throw sourceError("INVALID_RESPONSE", "网易云音乐未返回歌单歌曲");
+    tracks = await orderedTracks(snapshot.ids.slice(offset, next), pinned, embedded);
   } else {
     tracks = snapshot.rows.slice(offset, next);
   }
-  if (revision !== playlistSession || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  checkSession(pinned, revision);
   if (header) header.trackCount = Math.max(header.trackCount, count);
   if (next >= count) return { ...header, tracks };
   playlistSnapshots.delete(serial);
@@ -503,20 +529,7 @@ async function playlistPage(id, { limit, cursor }) {
 }
 
 async function openPlaylist(id) {
-  if (id.startsWith("daily-")) {
-    const daily = dailyPlaylist || await loadDailyPlaylist();
-    if (daily?.id !== id) throw new Error("每日推荐已更新，请刷新首页");
-    return daily;
-  }
-  const r = await callWeapi("/v6/playlist/detail", { id, n: 100000, s: 8 });
-  const p = toPlaylist(r.playlist);
-  if (!p) throw sourceError("NOT_FOUND", "网易云音乐未找到该歌单");
-  const ids = ((r.playlist && r.playlist.trackIds) || []).map((t) => t.id);
-  if (ids.length > 5000) ids.length = 5000;
-  if (ids.length > 0) p.tracks = await songDetails(ids);
-  else p.tracks = toTracks((r.playlist && r.playlist.tracks) || []);
-  p.trackCount = p.trackCount || p.tracks.length;
-  return p;
+  return playlistPage(id, { limit: 5000 });
 }
 
 // songBizTag mixes moods with activities and editorial labels.
@@ -574,22 +587,26 @@ async function accountForSession(pinned) {
   };
 }
 
-async function userPlaylists(userId) {
+async function personalPlaylists() {
+  const revision = sessionRevision;
+  const pinned = await session();
+  checkSession(pinned, revision);
+  const me = await accountForSession(pinned);
+  if (!me.signedIn) return [];
+  if (!me.id) throw sourceError("INVALID_RESPONSE", "网易云音乐账号 ID 异常");
   const lists = [];
   const limit = 100;
   for (let offset = 0; offset < 1000; offset += limit) {
-    const result = await callWeapi("/user/playlist", { uid: userId, limit, offset, includeVideo: true });
-    const page = result.playlist || [];
-    lists.push(...page);
-    if (!result.more || page.length === 0) break;
+    checkSession(pinned, revision);
+    const path = "/user/playlist";
+    const { json } = await postWeapi(path, { uid: me.id, limit, offset, includeVideo: true }, { pinned });
+    const { playlist, more } = checkCode(json, path);
+    if (!Array.isArray(playlist)) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单列表异常");
+    lists.push(...playlist);
+    if (!more || !playlist.length) break;
   }
-  return lists;
-}
-
-async function personalPlaylists() {
-  const me = await account();
-  if (!me.signedIn) return [];
-  const lists = await userPlaylists(me.id);
+  checkSession(pinned, revision);
+  rememberLikedList(lists, me.id);
   return lists.filter((p) => p && p.id).map((p) => toPlaylist(p, me.id));
 }
 
@@ -644,21 +661,25 @@ async function setLiked(id, liked, expectedAccount) {
   if (typeof id !== "string" || !/^[1-9][0-9]{0,19}$/.test(id) || typeof liked !== "boolean") {
     throw new Error("无效的网易云歌曲或收藏状态");
   }
+  const revision = sessionRevision;
   const pinned = await session();
   if (!pinned) throw sourceError("AUTH_REQUIRED", "请重新扫码登录网易云音乐");
+  checkSession(pinned, revision);
   const me = await accountForSession(pinned);
-  if (!me.signedIn || !me.id || me.id !== expectedAccount || sessionCache !== pinned) {
+  if (!me.signedIn || !me.id || me.id !== expectedAccount || sessionCache !== pinned || revision !== sessionRevision) {
     throw new Error("网易云音乐账号已变更，请重新确认收藏操作");
   }
   clearLiked();
   const path = "/radio/like";
   const { json, res } = await postWeapi(path, { trackId: id, like: liked, alg: "itembased", time: 3 }, { pinned });
+  // A refresh during the write may have captured the previous order.
+  if (sessionCache === pinned && revision === sessionRevision) clearLiked();
   if (!res.ok) throw new Error("网易云音乐收藏请求失败 (HTTP " + res.status + ")");
   checkCode(json, path);
 
   // Read the account's IDs directly. The library view resolves only the
   // first 5,000 tracks and cannot establish that a song is absent.
-  if (sessionCache !== pinned) throw new Error("网易云音乐账号已变更，请刷新收藏");
+  checkSession(pinned, revision);
   const readPath = "/song/like/get";
   // A failed read leaves the write outcome unknown. Preserve the transport
   // category without encouraging another write.
@@ -669,7 +690,7 @@ async function setLiked(id, liked, expectedAccount) {
     if (err?.code) throw sourceError(err.code, "无法确认网易云音乐收藏状态，请刷新收藏");
     throw err;
   }
-  if (!result.res.ok || sessionCache !== pinned) throw new Error("无法确认网易云音乐收藏状态，请刷新收藏");
+  if (!result.res.ok || sessionCache !== pinned || revision !== sessionRevision) throw new Error("无法确认网易云音乐收藏状态，请刷新收藏");
   const { ids } = checkCode(result.json, readPath);
   if (!Array.isArray(ids) || !ids.every(validSongID) || ids.some(value => String(value) === id) !== liked) {
     throw new Error("无法确认网易云音乐收藏状态，请刷新收藏");
@@ -680,68 +701,123 @@ function validSongID(value) {
   return Number.isSafeInteger(value) ? value > 0 : typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 }
 
-async function likedIDs(pinned) {
-  const read = async (path, params) => {
-    if (pinned !== undefined && pinned !== sessionCache) throw sourceError("AUTH_EXPIRED", "收藏账户已变更");
-    const { json } = await postWeapi(path, params, { pinned });
-    return checkCode(json, path);
-  };
-  const me = pinned === undefined ? await account() : await accountForSession(pinned);
-  if (pinned !== undefined && (!me.signedIn || !me.id)) throw sourceError("AUTH_EXPIRED", "请重新登录网易云音乐");
-  if (!me.signedIn) return [];
-  const lists = await read("/user/playlist", { uid: me.id, limit: 100, offset: 0, includeVideo: true });
-  // NetEase lists its built-in liked playlist first among playlists the account owns.
-  if (!Array.isArray(lists.playlist)) throw sourceError("INVALID_RESPONSE", "网易云音乐收藏歌单异常");
-  const liked = lists.playlist.find((p) => p?.creator && String(p.creator.userId) === me.id);
-  if (!liked) return [];
-  const detail = await read("/v6/playlist/detail", { id: liked.id, n: 0, s: 0 });
-  if (!Array.isArray(detail.playlist?.trackIds)) throw sourceError("INVALID_RESPONSE", "网易云音乐收藏列表异常");
-  return detail.playlist.trackIds.map(t => t?.id).filter(validSongID);
+// Cache only an explicitly identified built-in playlist, never the tracks or
+// credentials. A library refresh always reads the current track order.
+let likedList;
+
+function ownerID(playlist) {
+  return playlist?.creator?.userId ?? playlist?.userId;
 }
 
-// Keep only the ordered IDs of the current library in memory. The cursor
-// identifies a snapshot and offset; neither carries account credentials.
+function rememberLikedList(lists, userId) {
+  const owned = lists.filter(p => p && String(ownerID(p)) === userId && validSongID(p.id));
+  const marked = owned.find(p => Number(p.specialType) === 5);
+  likedList = marked ? { userId, id: marked.id } : undefined;
+  return owned;
+}
+
+async function likedIDs(pinned, revision) {
+  const read = async (path, params) => {
+    checkLikes(pinned, revision);
+    const { json, res } = await postWeapi(path, params, { pinned });
+    checkLikes(pinned, revision);
+    const data = checkCode(json, path);
+    if (!res.ok) throw sourceError("UNAVAILABLE", "网易云音乐收藏查询失败");
+    return data;
+  };
+  const me = await accountForSession(pinned);
+  checkLikes(pinned, revision);
+  if (!me.signedIn || !me.id) throw sourceError("AUTH_EXPIRED", "请重新登录网易云音乐");
+  let id = likedList?.userId === me.id ? likedList.id : undefined;
+  if (!id) {
+    const lists = await read("/user/playlist", { uid: me.id, limit: 100, offset: 0, includeVideo: true });
+    if (!Array.isArray(lists.playlist)) throw sourceError("INVALID_RESPONSE", "网易云音乐收藏歌单异常");
+    checkLikes(pinned, revision);
+    const owned = rememberLikedList(lists.playlist, me.id);
+    id = likedList?.id;
+    // Older responses can omit specialType. Only use a sole unmarked list
+    // when the provider returned the complete collection. Never cache it.
+    if (!lists.more && owned.length === 1 && owned[0].specialType == null) id = owned[0].id;
+  }
+  let ids;
+  if (id) {
+    const hint = likedList;
+    try {
+      const { playlist } = await read("/v6/playlist/detail", { id, n: 0, s: 0 });
+      const owner = ownerID(playlist);
+      if (String(playlist?.id) !== String(id) || (owner != null && String(owner) !== me.id) ||
+          (playlist.specialType != null && Number(playlist.specialType) !== 5) || !Array.isArray(playlist.trackIds)) {
+        throw sourceError("INVALID_RESPONSE", "网易云音乐收藏歌单不匹配");
+      }
+      ids = playlist.trackIds.map(row => row?.id);
+    } catch (err) {
+      if (likedList === hint) likedList = undefined;
+      throw err;
+    }
+  } else {
+    // The account endpoint can disambiguate without opening an arbitrary list.
+    ({ ids } = await read("/song/like/get", { uid: me.id }));
+  }
+  if (!Array.isArray(ids) || !ids.every(validSongID)) throw sourceError("INVALID_RESPONSE", "网易云音乐收藏列表异常");
+  return [...new Set(ids.map(String))];
+}
+
+// Writes and account changes invalidate all reads. A successful refresh only
+// replaces the page cursor; it must not cancel a concurrent roam request.
 let likedSnapshot;
 let likedRevision = 0;
+let likedSerial = 0;
 
 function clearLiked() {
   likedSnapshot = undefined;
   likedRevision++;
 }
 
+function checkLikes(pinned, revision) {
+  if (revision !== likedRevision || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+}
+
 async function likedPage({ limit, cursor }) {
+  const revision = likedRevision;
   const pinned = await session();
   if (!pinned) throw sourceError("AUTH_REQUIRED", "请先登录网易云音乐");
-  const revision = likedRevision;
+  checkLikes(pinned, revision);
+  const serial = likedSerial;
   let ids = likedSnapshot, offset = 0;
   if (cursor === undefined) {
-    ids = (await likedIDs(pinned)).slice(0, 5000);
-    if (pinned !== sessionCache || revision !== likedRevision) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+    ids = (await likedIDs(pinned, revision)).slice(0, 5000);
+    checkLikes(pinned, revision);
   } else {
     const match = /^(\d+):([1-9]\d*)$/.exec(cursor);
-    if (!match || !ids || Number(match[1]) !== revision || Number(match[2]) >= ids.length) {
+    if (!match || !ids || Number(match[1]) !== serial || Number(match[2]) >= ids.length) {
       throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
     }
     offset = Number(match[2]);
   }
   const batch = ids.slice(offset, offset + limit);
-  const rows = await songDetails(batch, false, pinned);
-  if (revision !== likedRevision || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
-  const byID = new Map(rows.map(track => [track.id, track]));
-  const tracks = batch.map(id => byID.get(String(id))).filter(Boolean);
-  if (batch.length && !tracks.length) throw sourceError("INVALID_RESPONSE", "网易云音乐未返回收藏歌曲详情");
+  const tracks = await orderedTracks(batch, pinned);
+  checkLikes(pinned, revision);
+  if (serial !== likedSerial) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
   // A failed refresh must leave the previous continuation usable.
   const next = offset + batch.length;
   if (cursor === undefined) {
     likedSnapshot = next < ids.length ? ids : undefined;
-    likedRevision++;
+    likedSerial++;
   }
-  return next < ids.length ? { tracks, nextCursor: `${likedRevision}:${next}` } : { tracks };
+  return next < ids.length ? { tracks, nextCursor: `${likedSerial}:${next}` } : { tracks };
 }
 
-async function likedSongs() {
-  const ids = await likedIDs();
-  return songDetails(ids.slice(0, 5000));
+async function likedSongs(roam = false) {
+  const revision = likedRevision;
+  const pinned = await session();
+  if (!pinned) return [];
+  checkLikes(pinned, revision);
+  const ids = await likedIDs(pinned, revision);
+  checkLikes(pinned, revision);
+  const batch = roam ? shuffle(ids).slice(0, 100) : ids.slice(0, 5000);
+  const tracks = await orderedTracks(batch, pinned, [], roam);
+  checkLikes(pinned, revision);
+  return tracks;
 }
 
 async function roamTags() {
@@ -759,10 +835,7 @@ function shuffle(list) {
 }
 
 async function roam(tag) {
-  if (tag === "liked") {
-    const ids = await likedIDs();
-    return songDetails(shuffle(ids).slice(0, 100), true);
-  }
+  if (tag === "liked") return likedSongs(true);
   const list = await callWeapi("/playlist/list", { cat: tag, order: "hot", limit: 50, offset: 0, total: true });
   const picked = shuffle((list.playlists || []).slice()).slice(0, 3);
   const seen = new Set();
