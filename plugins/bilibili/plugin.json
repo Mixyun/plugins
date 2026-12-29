@@ -1,9 +1,9 @@
 {
   "id": "bilibili",
   "name": "哔哩哔哩",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "Shizuku11451",
-  "description": "支持扫码登录、个人收藏夹、关键词和 BV 号搜索。单 P 视频作为单曲，多 P 视频在新版 Mixyun 中作为歌单。",
+  "description": "支持扫码登录、收藏夹与多 P 分页、关键词和 BV 号搜索、音乐视频推荐、视频评论与音频播放。",
   "source": "bilibili",
   "icon": "icon.png",
   "main": "index.js",

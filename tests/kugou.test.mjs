@@ -163,3 +163,129 @@ test("QR session checks paid recordings and never forwards credentials to audio 
   await source.auth.signOut();
   assert.deepEqual(await source.availabilityBatch([id]), [{ id, state: "restricted" }]);
 });
+
+test("Kugou search keeps metadata, advances by raw page and reports throttling", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { search } = registered.sources[0];
+  const pages = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const q = new URL(url).searchParams;
+    const page = Number(q.get("page"));
+    pages.push(page);
+    if (page === 3) return new Response(null, { status: 429 });
+    assert.equal(q.get("pagesize"), "2");
+    const item = { FileHash: String(page).repeat(32), SongName: "<em>Demo</em>", SingerName: "A、B", AlbumName: "D",
+      trans_param: { language: "国语" }, Genre: "Pop", ISRC: "abxyz1234567", PublishDate: "2021-01-01", AlbumImage: "http://img.kugou.com/{size}/test" };
+    return Response.json({ status: 1, data: { total: 3, lists: page === 1 ? [item, item] : [item] } });
+  });
+  const first = await search("test", { limit: 2 });
+  assert.equal(first.tracks.length, 1);
+  const [track] = first.tracks;
+  assert.equal(track.title, "Demo");
+  assert.equal(track.isrc, "ABXYZ1234567");
+  assert.equal(track.releaseYear, 2021);
+  assert.equal(track.genre, "Pop");
+  assert.equal(track.language, "国语");
+  assert.equal(track.artwork[0].url, "https://img.kugou.com/480/test");
+  assert.equal(first.nextCursor, "2");
+  assert.equal((await search("test", { limit: 2, cursor: first.nextCursor })).nextCursor, undefined);
+  await assert.rejects(search("demo", { limit: 2, cursor: "3" }), { code: "RATE_LIMITED" });
+  await assert.rejects(search("demo", { limit: 2, cursor: "bad" }), { code: "INVALID_RESPONSE" });
+  assert.deepEqual(pages, [1, 2, 3]);
+});
+
+test("Kugou LRC chooses the same hash and closest duration, converts timed UTF-8 and rejects malformed data", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage = new Map([["session", "private"]]);
+  t.after(activate(api));
+  const { lyrics } = registered.sources[0];
+  const hash = "A".repeat(32);
+  const track = { id: "pl:kugou/kugou:" + hash, durationMs: 180000 };
+  let mode = "ok", downloads = 0;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const u = new URL(url);
+    assert.equal(u.hostname, "lyrics.kugou.com");
+    assert.equal(opts.headers.Cookie, undefined);
+    assert.equal(opts.redirect, "manual");
+    if (u.pathname === "/v1/search") {
+      assert.equal(u.searchParams.get("hash"), hash);
+      const row = { id: "12", hash, duration: 180000, accesskey: "test+key" };
+      return Response.json({ candidates: mode === "empty" ? [] : [
+        { ...row, id: "10", hash: "B".repeat(32) }, { ...row, id: "11", duration: 186000 }, row,
+      ] });
+    }
+    downloads++;
+    assert.equal(u.searchParams.get("id"), "12");
+    assert.equal(u.searchParams.get("accesskey"), "test+key");
+    const fixture = "[ti:Demo]\n[offset:50]\n[00:01.25][00:03]测试 🎵\n[00:02.001]Sample";
+    return Response.json({ id: 12, content: mode === "ok" ? Buffer.from(fixture).toString("base64") : "!!!!" });
+  });
+  const result = await lyrics(track);
+  assert.ok(result.synced);
+  assert.deepEqual(result.lines.map(l => l.timeMs), [1200, 1951, 2950]);
+  assert.equal(result.lines[0].text, "测试 🎵");
+  mode = "bad";
+  await assert.rejects(lyrics(track), { code: "INVALID_RESPONSE" });
+  mode = "empty";
+  assert.equal(await lyrics(track), null);
+  assert.equal(downloads, 2);
+});
+
+test("Kugou newest comments bind to the requested hash without sending account data", async t => {
+  const { api, registered } = makeMockAPI();
+  api.crypto = { randomBytes, md5: text => createHash("md5").update(text).digest("hex") };
+  api.storage = new Map([["session", "private"]]);
+  t.after(activate(api));
+  const { comments } = registered.sources[0];
+  const hash = "B".repeat(32);
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const u = new URL(url);
+    assert.equal(u.pathname, "/r/v1/rank/newest");
+    assert.equal(opts.headers.Cookie, undefined);
+    assert.equal(u.searchParams.get("schash"), hash);
+    assert.equal(u.searchParams.has("token"), false);
+    const page = Number(u.searchParams.get("p"));
+    const row = { id: "9876543210123456789", user_name: "A", content: "Test", user_id: 8, hash,
+      addtime: "2026-01-01 08:00:00", like: { likenum: 3 } };
+    return Response.json({ status: 1, current_page: page, count: 3, list: page === 1 ? [row, { ...row, hash: "C".repeat(32) }] : [] });
+  });
+  const first = await comments(hash, { limit: 2 });
+  assert.deepEqual(first, { nextCursor: "2", items: [{ id: "9876543210123456789", author: "A", text: "Test", timeMs: 1767225600000, likes: 3 }] });
+  assert.deepEqual(await comments(hash, { limit: 2, cursor: first.nextCursor }), { items: [] });
+  await assert.rejects(comments("../", { limit: 2 }), { code: "NOT_FOUND" });
+});
+
+test("Kugou follows host video ranking, retries the title alone and excludes unrelated recordings", async t => {
+  const { api } = makeMockAPI();
+  let provider;
+  api.lyrics = { registerProvider(value) { provider = value; return () => { provider = null; }; } };
+  const stop = activate(api);
+  assert.equal(provider.id, "kugou");
+  const requests = [];
+  const video = { id: "pl:bilibili/bilibili:BV1xx411c7mD.2", durationMs: 180000 };
+  const query = { title: "Fixture", artist: "Band" };
+  t.mock.method(globalThis, "fetch", async url => {
+    const u = new URL(url);
+    if (u.pathname === "/song_search_v2") {
+      const keyword = u.searchParams.get("keyword");
+      requests.push(keyword);
+      const item = { SongName: "Fixture", SingerName: "Band", FileHash: "A".repeat(32), Duration: 180 };
+      const lists = [{ ...item, SongName: "Fixture (Live)" }, { ...item, FileHash: "B".repeat(32), Duration: 240 }];
+      if (keyword === "Fixture") lists.push({ ...item, FileHash: "C".repeat(32) });
+      return Response.json({ status: 1, data: { lists } });
+    }
+    if (u.pathname === "/v1/search") {
+      requests.push(u.searchParams.get("hash"));
+      return Response.json({ candidates: [{ id: 1, accesskey: "test" }] });
+    }
+    assert.equal(u.pathname, "/download");
+    return Response.json({ content: Buffer.from("[00:00]Fixture").toString("base64") });
+  });
+  const result = await provider.query(video, { ...query, rankSongs: songs => songs.length === 3 ? [2] : [] });
+  assert.equal(result.lines[0].text, "Fixture");
+  assert.equal(await provider.query({ id: "other:1", durationMs: 180000 }, query), null);
+  assert.deepEqual(requests, ["Fixture Band", "Fixture", "C".repeat(32), "Fixture Band"]);
+  stop();
+  assert.equal(provider, null);
+});

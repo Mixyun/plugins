@@ -182,7 +182,7 @@ test("netease plugin searches, resolves, exposes metadata and lyrics", async () 
       return jsonResponse({ code: 200, songs: [SONG], privileges: [{ id: SONG.id, pl: 320000 }] });
     }
     if (u.endsWith("/weapi/v1/discovery/simiSong")) {
-      return jsonResponse({ code: 200, songs: [SONG] });
+      return jsonResponse({ code: 200, songs: [SONG, { ...SONG, id: 186017 }] });
     }
     if (u.endsWith("/weapi/search/suggest/keyword")) {
       return jsonResponse({ code: 200, result: { allMatch: [{ keyword: "晴天" }, { keyword: "晴天 周杰伦" }] } });
@@ -785,4 +785,267 @@ test("NetEase playlist pages reuse embedded rows, preserve repeats and isolate c
   assert.equal(details, 2);
   await auth.signOut();
   await assert.rejects(playlistPage("71", next), { code: "UNAVAILABLE" });
+});
+
+function mockLibrary(t, respond) {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "test-login");
+  let body;
+  api.crypto = {
+    ...cryptoAPI,
+    aesEncrypt(data, ...args) {
+      if (typeof data === "string" && data.startsWith("{")) body = JSON.parse(data);
+      return cryptoAPI.aesEncrypt(data, ...args);
+    },
+  };
+  t.after(activate(api));
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.match(init.headers.Cookie, /MUSIC_U=test-login/);
+    const path = new URL(url).pathname.slice("/weapi".length);
+    if (path === "/w/nuser/account/get") return jsonResponse({ code: 200, profile: { userId: 71 } });
+    return jsonResponse({ code: 200, ...await respond(path, body) });
+  });
+  return registered.sources[0];
+}
+
+test("NetEase chooses the account's special playlist and keeps likes ordered across readers", async t => {
+  let lists = 0;
+  const { library, roam } = mockLibrary(t, (path, body) => {
+    if (path === "/user/playlist") {
+      lists++;
+      return { playlist: [
+        { id: 1, specialType: 5, creator: { userId: 72 } },
+        { id: 2, specialType: 0, name: "我喜欢的音乐", creator: { userId: 71 } },
+        { id: 3, specialType: 5, name: "Favorites", creator: { userId: 71 } },
+      ] };
+    }
+    if (path === "/v6/playlist/detail") {
+      assert.equal(String(body.id), "3");
+      return { playlist: { id: 3, trackIds: [6, 4, "6", 5].map(id => ({ id })) } };
+    }
+    assert.equal(path, "/v3/song/detail");
+    const ids = JSON.parse(body.c).map(row => row.id);
+    assert.equal(new Set(ids).size, ids.length);
+    return { songs: [5, 6, 4, 999].map(id => ({ id, name: "Track" })), privileges: [{ id: 6, pl: 0 }] };
+  });
+  await library.playlists();
+  const first = await library.likedPage({ limit: 2 });
+  const next = await library.likedPage({ limit: 2, cursor: first.nextCursor });
+  assert.deepEqual([...first.tracks, ...next.tracks].map(t => t.id), ["6", "4", "5"]);
+  assert.deepEqual((await library.liked()).map(t => t.id), ["6", "4", "5"]);
+  assert.deepEqual((await roam("liked")).map(t => t.id).sort(), ["4", "5"]);
+  assert.equal(lists, 1);
+});
+
+test("NetEase uses account likes when the playlist is ambiguous and rejects malformed IDs", async t => {
+  let ids = [5, 2];
+  const { library } = mockLibrary(t, (path, body) => {
+    if (path === "/user/playlist") return { playlist: [1, 2].map(id => ({ id, creator: { userId: 71 } })) };
+    if (path === "/song/like/get") {
+      assert.equal(body.uid, "71");
+      return { ids };
+    }
+    assert.equal(path, "/v3/song/detail");
+    return { songs: [2, 5, 8].map(id => ({ id, name: "Track" })) };
+  });
+  assert.deepEqual((await library.liked()).map(t => t.id), ["5", "2"]);
+  ids = [0];
+  await assert.rejects(library.likedPage({ limit: 2 }), { code: "INVALID_RESPONSE" });
+  ids = [];
+  assert.deepEqual(await library.liked(), []);
+});
+
+test("NetEase whole playlists reuse embedded tracks and fetch only distinct missing IDs", async t => {
+  let details = 0;
+  const { playlist } = mockLibrary(t, (path, body) => {
+    if (path === "/v6/playlist/detail") return { playlist: {
+      id: 3, name: "List", trackIds: [4, 1, 2, 1, 4].map(id => ({ id })), tracks: [{ id: 4, name: "Four" }],
+    } };
+    assert.equal(path, "/v3/song/detail");
+    assert.deepEqual(JSON.parse(body.c), [{ id: 1 }, { id: 2 }]);
+    details++;
+    return { songs: [2, 1, 9].map(id => ({ id, name: "Track" })) };
+  });
+  assert.deepEqual((await playlist("3")).tracks.map(t => t.id), ["4", "1", "2", "1", "4"]);
+  assert.equal(details, 1);
+});
+
+test("NetEase stops reading the old account between batches after sign-out", async t => {
+  let details = 0;
+  const { library, auth } = mockLibrary(t, async path => {
+    if (path === "/user/playlist") return { playlist: [{ id: 3, specialType: 5, creator: { userId: 71 } }] };
+    if (path === "/v6/playlist/detail") return { playlist: { id: 3, trackIds: Array.from({ length: 501 }, (_, i) => ({ id: i + 1 })) } };
+    assert.equal(path, "/v3/song/detail");
+    details++;
+    await auth.signOut();
+    return { songs: [{ id: 1, name: "Track" }] };
+  });
+  await assert.rejects(library.liked(), { code: "UNAVAILABLE" });
+  assert.equal(details, 1);
+  assert.deepEqual(await library.liked(), []);
+});
+
+test("NetEase rechecks a stale playlist hint and never returns another owner's songs", async t => {
+  let lists = 0;
+  const { library } = mockLibrary(t, path => {
+    if (path === "/user/playlist") return { playlist: [{ id: ++lists, specialType: 5, userId: 71 }] };
+    if (path === "/v6/playlist/detail") return { playlist: {
+      id: lists, creator: { userId: lists === 1 ? 72 : 71 }, trackIds: [{ id: 3 }],
+    } };
+    assert.equal(path, "/v3/song/detail");
+    return { songs: [{ id: 3, name: "Track" }] };
+  });
+  await assert.rejects(library.liked(), { code: "INVALID_RESPONSE" });
+  assert.deepEqual((await library.liked()).map(t => t.id), ["3"]);
+  assert.equal(lists, 2);
+});
+
+test("NetEase ignores a late storage read after logout", async t => {
+  const { api, registered } = makeMockAPI();
+  let finish;
+  api.storage.get = () => new Promise(resolve => { finish = resolve; });
+  t.after(activate(api));
+  const { library, auth } = registered.sources[0];
+  t.mock.method(globalThis, "fetch", async () => assert.fail("used a stale session"));
+  const reading = library.liked();
+  await auth.signOut();
+  finish("old-login");
+  assert.deepEqual(await reading, []);
+  assert.deepEqual(await auth.status(), { signedIn: false });
+});
+
+test("NetEase can refresh likes while roam is waiting for details", async t => {
+  let resume, started;
+  const pending = new Promise(resolve => { started = resolve; });
+  let details = 0;
+  const { library, roam } = mockLibrary(t, async path => {
+    if (path === "/user/playlist") return { playlist: [{ id: 3, specialType: 5, userId: 71 }] };
+    if (path === "/v6/playlist/detail") return { playlist: { id: 3, trackIds: [{ id: 9 }, { id: 8 }] } };
+    assert.equal(path, "/v3/song/detail");
+    if (++details === 1) {
+      started();
+      await new Promise(resolve => { resume = resolve; });
+    }
+    return { songs: [8, 9].map(id => ({ id, name: "Track" })) };
+  });
+  const roaming = roam("liked");
+  await pending;
+  const page = await library.likedPage({ limit: 1 });
+  resume();
+  assert.deepEqual((await roaming).map(row => row.id).sort(), ["8", "9"]);
+  const rest = await library.likedPage({ limit: 1, cursor: page.nextCursor });
+  assert.deepEqual(rest.tracks.map(row => row.id), ["8"]);
+});
+
+test("NetEase invalidates the page opened during a favorite write", async t => {
+  let cursor;
+  const { library } = mockLibrary(t, async path => {
+    if (path === "/radio/like") {
+      const first = await library.likedPage({ limit: 1 });
+      cursor = first.nextCursor;
+      return {};
+    }
+    if (path === "/song/like/get") return { ids: [8] };
+    if (path === "/user/playlist") return { playlist: [{ id: 3, specialType: 5, userId: 71 }] };
+    if (path === "/v6/playlist/detail") return { playlist: { id: 3, trackIds: [{ id: 9 }, { id: 8 }] } };
+    assert.equal(path, "/v3/song/detail");
+    return { songs: [8, 9].map(id => ({ id, name: "Track" })) };
+  });
+  await library.setLiked("9", false, "71");
+  assert.ok(cursor);
+  await assert.rejects(library.likedPage({ limit: 1, cursor }), { code: "UNAVAILABLE" });
+});
+
+test("NetEase merges missing detail in search order and only searches playlists on page one", async t => {
+  const { api, registered } = makeMockAPI();
+  api.sources.searchPlaylists = true;
+  let params;
+  api.crypto = { ...cryptoAPI, aesEncrypt(data, ...args) {
+    if (typeof data === "string" && data.startsWith("{")) params = JSON.parse(data);
+    return cryptoAPI.aesEncrypt(data, ...args);
+  } };
+  t.after(activate(api));
+  const { search } = registered.sources[0];
+  let lists = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/song/detail")) {
+      assert.deepEqual(JSON.parse(params.c), [{ id: 2 }, { id: 3 }]);
+      return jsonResponse({ code: 200, songs: [{ id: 99, name: "Other" }, { id: 3, name: "Full" }] });
+    }
+    if (params.type === 1000) {
+      lists++;
+      return jsonResponse({ code: 200, result: { playlists: [{ id: 7, name: "List" }] } });
+    }
+    const songs = params.offset ? [SONG] : [SONG, { id: 2, name: "Partial" }, { id: 3 }];
+    return jsonResponse({ code: 200, result: { songs, songCount: 4 } });
+  });
+  const first = await search("test", { limit: 3 });
+  assert.deepEqual(first.tracks.map(t => t.title), [SONG.name, "Partial", "Full"]);
+  assert.equal(first.playlists[0].id, "7");
+  assert.equal((await search("test", { limit: 3, cursor: first.nextCursor })).nextCursor, undefined);
+  assert.equal(lists, 1);
+});
+
+test("NetEase artist pages separate releases and load songs by raw offset", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  let albums = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.endsWith("/v1/artist/7")) return jsonResponse({ code: 200, artist: { id: 7, name: "A" } });
+    if (url.endsWith("/artist/albums/7")) return jsonResponse({ code: 200, more: !albums++, hotAlbums: albums === 1
+      ? [{ id: 1, name: "Album" }] : [{ id: 1, name: "Album" }, { id: 2, name: "EP", type: "EP" }] });
+    const q = new URL(url).searchParams;
+    assert.equal(q.get("id"), "7");
+    assert.equal(init.headers.Cookie, undefined);
+    const offset = Number(q.get("offset"));
+    return jsonResponse({ code: 200, total: 3, more: !offset, songs: offset ? [SONG] : [SONG, null] });
+  });
+  const artist = await source.artist("7");
+  assert.equal(artist.albums.length, 1);
+  assert.equal(artist.singles[0].kind, "ep");
+  const first = await source.playlistPage(artist.songsId, { limit: 2 });
+  assert.equal(first.nextCursor, "2");
+  assert.equal((await source.playlistPage(artist.songsId, { limit: 2, cursor: first.nextCursor })).nextCursor, undefined);
+  await assert.rejects(source.artist("../7"), { code: "NOT_FOUND" });
+});
+
+test("NetEase foreign lyrics reject another version, respect ranking and filter radio seeds", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const rows = [{ ...SONG, id: 1, name: "Demo (Live)" }, { ...SONG, id: 2, name: "Demo" }];
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/simiSong")) return jsonResponse({ code: 200, songs: [...rows, rows[1]] });
+    if (url.endsWith("/song/lyric/v1")) {
+      requests++;
+      return jsonResponse({ code: 200, lrc: { lyric: "[00:01.00]Fixture" } });
+    }
+    return jsonResponse({ code: 200, result: { songs: rows } });
+  });
+  const { query } = registered.lyrics[0];
+  const track = { id: "other:9" };
+  assert.equal(await query(track, { title: "Demo", durationMs: 10000 }), null);
+  assert.equal(await query(track, { title: "Demo", rankSongs: () => [] }), null);
+  assert.ok(await query(track, { title: "Demo", rankSongs: () => [1] }));
+  assert.equal(requests, 1);
+  assert.deepEqual((await registered.sources[0].radio({ id: "1" })).map(t => t.id), ["2"]);
+});
+
+test("NetEase quality selection verifies song identity and keeps the highest bitrate at equal tier", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { resolve } = registered.sources[0];
+  let calls = 0, wrong = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    const br = ++calls === 1 ? 320000 : 256000;
+    const row = { id: 1, code: 200, type: "mp3", level: "exhigh", br, url: "https://m7.music.126.net/fixture" };
+    return jsonResponse({ code: 200, data: wrong ? [row] : [row, { ...row, id: 2 }] });
+  });
+  const audio = await resolve({ id: "2" });
+  assert.equal(audio.qualityReport.kbps, 320);
+  assert.equal(calls, 2);
+  wrong = true;
+  await assert.rejects(resolve({ id: "2" }, { quality: "saver" }), { code: "INVALID_RESPONSE" });
+  assert.equal(calls, 3);
 });

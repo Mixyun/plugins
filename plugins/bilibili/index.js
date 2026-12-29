@@ -14,7 +14,7 @@ function splitBiliID(raw) {
   const bvid = s.slice(0, dot);
   const cidStr = s.slice(dot + 1);
   if (!BV_RE.test(bvid) || !/^[1-9][0-9]*$/.test(cidStr)) return null;
-  return { bvid, cid: Number(cidStr) };
+  return Number.isSafeInteger(Number(cidStr)) ? { bvid, cid: Number(cidStr) } : null;
 }
 
 function stripHighlight(title) {
@@ -56,13 +56,15 @@ async function requestJSON(url, session) {
   const headers = { "User-Agent": USER_AGENT, Referer: SITE_URL, Accept: "application/json" };
   if (session) headers.Cookie = "SESSDATA=" + session;
   const res = await fetch(url, { headers, redirect: "manual" });
-  if (!res.ok) throw new Error(`哔哩哔哩接口请求失败 (HTTP ${res.status})`);
-  const payload = await res.json();
+  if (!res.ok) {
+    const code = [412, 429].includes(res.status) ? "RATE_LIMITED" : res.status === 403 ? "PERMISSION_DENIED" : "UNAVAILABLE";
+    throw sourceError(code, "哔哩哔哩接口请求失败 (HTTP " + res.status + ")");
+  }
+  const payload = await res.json().catch(() => { throw sourceError("INVALID_RESPONSE", "哔哩哔哩响应格式异常"); });
   if (!payload || payload.code !== 0) {
     if (payload && payload.code === -101 && url === API_BASE + "web-interface/nav") return { data: { isLogin: false } };
-    const error = new Error((payload && payload.message) || "哔哩哔哩接口返回异常");
-    error.code = payload?.code;
-    throw error;
+    const code = ({ "-101": "AUTH_EXPIRED", "-412": "RATE_LIMITED", "-352": "RATE_LIMITED", "-404": "NOT_FOUND", "-403": "PERMISSION_DENIED" })[payload?.code];
+    throw sourceError(code || "UNAVAILABLE", "哔哩哔哩接口返回异常");
   }
   return { data: payload.data, headers: res.headers };
 }
@@ -104,62 +106,89 @@ function folderSummary(folder, me) {
   };
 }
 
-async function favorites(id) {
+function sourceError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+async function favoriteOwner(id) {
   const session = await storage.get("session");
   const me = await profile(session);
-  if (!me.signedIn && id === undefined) return [];
+  if (!me.signedIn && id === undefined) return {};
   const match = /^fav\.([1-9]\d*)\.([1-9]\d*)$/.exec(id);
   if (!me.signedIn || (id !== undefined && (!match || match[1] !== me.id))) {
-    throw new Error("请使用收藏夹所属的哔哩哔哩账号登录");
+    throw sourceError(me.signedIn ? "PERMISSION_DENIED" : "AUTH_REQUIRED", "请使用收藏夹所属的哔哩哔哩账号登录");
   }
-  const endpoint = match ? "resource/list" : "folder/created/list";
-  const query = match ? `media_id=${match[2]}&platform=web&order=mtime` : `up_mid=${me.id}&type=2`;
+  await checkLogin(session);
+  return { session, me, folder: match?.[2] };
+}
+
+async function checkLogin(session) {
+  if (session !== await storage.get("session")) throw sourceError("UNAVAILABLE", "哔哩哔哩账号已切换");
+}
+
+async function folders() {
+  const { session, me } = await favoriteOwner();
+  if (!me) return [];
   const items = new Map();
-  let folder;
   let repeats = 0;
-  for (let page = 1; page <= (match ? 250 : 50); page++) {
-    const url = `${API_BASE}v3/fav/${endpoint}?${query}&ps=20&pn=${page}`;
-    const { data } = await requestJSON(url, session);
-    if (session !== await storage.get("session")) throw new Error("哔哩哔哩账号已切换");
+  for (let page = 1; page <= 50; page++) {
+    const { data } = await requestJSON(`${API_BASE}v3/fav/folder/created/list?up_mid=${me.id}&type=2&ps=20&pn=${page}`, session);
+    await checkLogin(session);
     const before = items.size;
-    if (match) {
-      const info = data.info;
-      if (!info || String(info.id) !== match[2] || (info.upper && String(info.upper.mid) !== me.id)) {
-        throw new Error("哔哩哔哩收藏夹信息不匹配");
-      }
-      folder = folderSummary(info, me);
-      for (const video of data.medias || []) {
-        if (!video || video.type !== 2 || (video.attr & 1) || !BV_RE.test(video.bvid)) continue;
-        const title = stripHighlight(video.title);
-        if (!title || items.has(video.bvid)) continue;
-        items.set(video.bvid, {
-          id: video.bvid, title,
-          artists: video.upper && video.upper.name ? [{ name: video.upper.name }] : [],
-          artwork: normalizeArtwork(video.cover),
-          durationMs: (Number(video.duration) || 0) * 1000,
-          url: `${SITE_URL}video/${video.bvid}/`,
-        });
-      }
-    } else {
-      for (const entry of data.list || []) {
-        if (!entry || !/^[1-9]\d*$/.test(entry.id)) continue;
-        const previous = items.get(String(entry.id));
-        if (!previous) items.set(String(entry.id), folderSummary(entry, me));
-        else if (!previous.artwork.length) previous.artwork = normalizeArtwork(entry.cover);
-      }
+    for (const entry of data.list || []) {
+      if (!entry || !/^[1-9]\d*$/.test(entry.id)) continue;
+      const previous = items.get(String(entry.id));
+      if (!previous) items.set(String(entry.id), folderSummary(entry, me));
+      else if (!previous.artwork.length) previous.artwork = normalizeArtwork(entry.cover);
     }
-    if (!data.has_more) {
-      const result = Array.from(items.values());
-      if (!match) return result;
-      folder.tracks = result;
-      folder.trackCount = result.length;
-      if (!folder.artwork.length && result.length) folder.artwork = result[0].artwork;
-      return folder;
-    }
+    if (!data.has_more) return [...items.values()];
     repeats = items.size === before ? repeats + 1 : 0;
-    if (!match && repeats >= 2) break;
+    if (repeats >= 2) break;
   }
-  throw new Error("哔哩哔哩收藏夹分页异常或超过曲库上限");
+  throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹分页异常");
+}
+
+// Fetch 20 raw rows per request. Keep unconsumed rows and IDs, never cookies.
+// Mutate a copy so retrying a failed continuation starts at the same page.
+async function favoriteBatch(id, state, limit) {
+  const { session, me, folder } = await favoriteOwner(id);
+  const seen = new Set(state?.seen);
+  const pending = state?.pending.slice() || [];
+  let page = state?.page || 1, more = state?.more ?? true;
+  let header;
+  for (let calls = 0; more && pending.length < limit && calls < 5; calls++) {
+    const url = `${API_BASE}v3/fav/resource/list?media_id=${folder}&platform=web&order=mtime&ps=20&pn=${page}`;
+    const { data } = await requestJSON(url, session);
+    await checkLogin(session);
+    const info = data?.info;
+    if (String(info?.id) !== folder || (info.upper && String(info.upper.mid) !== me.id)) {
+      throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹信息不匹配");
+    }
+    header ??= folderSummary(info, me);
+    if (Array.isArray(data.medias) ? data.medias.length > 20 : (data.medias != null || data.has_more || info.media_count > 0)) {
+      throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹内容异常");
+    }
+    for (const video of data.medias || []) {
+      if (!video || video.type !== 2 || (video.attr & 1) || !BV_RE.test(video.bvid) || seen.has(video.bvid)) continue;
+      const title = stripHighlight(video.title);
+      if (!title) continue;
+      seen.add(video.bvid);
+      pending.push({
+        id: video.bvid, title, artists: video.upper?.name ? [{ name: video.upper.name }] : [],
+        artwork: normalizeArtwork(video.cover), durationMs: (Number(video.duration) || 0) * 1000,
+        url: `${SITE_URL}video/${video.bvid}/`,
+      });
+    }
+    more = Boolean(data.has_more) && page < 250;
+    page++;
+    // Large folders need all 50 host pages to fit 5,000 videos.
+    if (!state && pending.length && !(info.media_count > 4900)) break;
+  }
+  const tracks = pending.splice(0, limit);
+  if (more && !tracks.length) throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹分页没有可用视频");
+  if (header && !header.artwork.length && tracks.length) header.artwork = tracks[0].artwork;
+  const next = more || pending.length ? { page, more, seen, pending } : undefined;
+  return { header, tracks, next };
 }
 
 async function startQR() {
@@ -179,6 +208,7 @@ async function pollQR(key) {
         const match = /^SESSDATA=([^;\s]+)/.exec(cookie);
         if (match) {
           await storage.set("session", match[1]);
+          resetLists();
           return { status: "signedIn" };
         }
       }
@@ -215,6 +245,17 @@ async function lookupBV(bvid, mode) {
     url: `${SITE_URL}video/${bvid}/`, durationMs: (Number(data.duration) || 0) * 1000,
   };
   const pages = Array.isArray(data.pages) ? data.pages : [];
+  const season = (mode === "summary" || mode === "season") && seasonList(data);
+  if (mode === "season") {
+    if (!season) throw sourceError("NOT_FOUND", "未找到哔哩哔哩合集");
+    return season;
+  }
+  if (season) {
+    const playlists = [{ ...season, tracks: [] }];
+    if (pages.length > 1) playlists.unshift(summary(video, pages.length));
+    const cid = pages[0]?.cid || data.cid;
+    return { tracks: pages.length > 1 ? [] : [{ ...video, id: cid ? bvid + "." + cid : bvid }], playlists };
+  }
   if (mode === "summary" && pages.length > 1) {
     return { tracks: [], playlists: [summary(video, pages.length)] };
   }
@@ -228,14 +269,122 @@ async function lookupBV(bvid, mode) {
     if (!Number.isSafeInteger(page?.cid) || page.cid <= 0 || seen.has(page.cid)) continue;
     seen.add(page.cid);
     tracks.push(partTrack(video, page, index));
+    if (tracks.length >= 5000) break;
   }
   if (!tracks.length) throw new Error("无法获取视频分 P 信息");
   return mode === "detail" ? { ...summary(video, tracks.length), tracks } : tracks;
 }
 
-function playlist(id) {
-  if (id.startsWith("parts.") && BV_RE.test(id.slice(6))) return lookupBV(id.slice(6), "detail");
-  return favorites(id);
+// A multi-part upload and a season are separate collections. A season can
+// contain several distinct BVs, each with its own artwork and duration.
+function seasonList(data) {
+  const season = data?.ugc_season;
+  if (!season?.title || !Array.isArray(season.sections)) return null;
+  const tracks = [], seen = new Set();
+  for (const section of season.sections) {
+    for (const ep of section?.episodes || []) {
+      const bv = ep?.bvid || ep?.arc?.bvid;
+      const cid = ep?.cid ?? ep?.page?.cid;
+      const title = stripHighlight(ep?.title || ep?.arc?.title);
+      if (!title || !BV_RE.test(bv) || !Number.isSafeInteger(cid) || cid < 1 || seen.has(cid)) continue;
+      seen.add(cid);
+      tracks.push({ id: `${bv}.${cid}`, title,
+        artists: data.owner?.name ? [{ name: data.owner.name }] : [],
+        artwork: normalizeArtwork(ep.arc?.pic || season.cover),
+        durationMs: (Number(ep.page?.duration ?? ep.arc?.duration) || 0) * 1000,
+        url: `${SITE_URL}video/${bv}/`,
+      });
+      if (tracks.length >= 5000) break;
+    }
+    if (tracks.length >= 5000) break;
+  }
+  if (!tracks.length) return null;
+  return { id: `season.${data.bvid}`, title: stripHighlight(season.title), tracks,
+    trackCount: tracks.length, artwork: normalizeArtwork(season.cover), owner: data.owner?.name || "" };
+}
+
+const snapshots = new Map();
+let serial = 0, loginRevision = 0;
+function resetLists() {
+  snapshots.clear();
+  loginRevision++;
+}
+
+async function readPage(id, limit, state) {
+  if (id.startsWith("fav.")) return favoriteBatch(id, state, limit);
+  const match = /^(parts|season)\.(BV[0-9A-Za-z]{10})$/.exec(id);
+  if (!match) throw sourceError("NOT_FOUND", "无效的哔哩哔哩歌单");
+  const list = state?.list || await lookupBV(match[2], match[1] === "parts" ? "detail" : "season");
+  const offset = state?.offset || 0;
+  const tracks = list.tracks.slice(offset, offset + limit);
+  const end = offset + tracks.length;
+  return { header: list, tracks, next: end < list.tracks.length ? { list, offset: end } : undefined };
+}
+
+async function playlistPage(id, { limit, cursor }) {
+  const revision = loginRevision;
+  const saved = snapshots.get(cursor);
+  if (cursor !== undefined && saved?.id !== id) throw sourceError("UNAVAILABLE", "请刷新哔哩哔哩歌单");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw sourceError("INVALID_RESPONSE", "歌单分页参数异常");
+  const { header, tracks, next } = await readPage(id, limit, saved?.state);
+  if (revision !== loginRevision) throw sourceError("UNAVAILABLE", "哔哩哔哩账号已切换");
+  const result = saved ? { tracks } : { ...header, tracks };
+  if (next) {
+    result.nextCursor = String(++serial);
+    snapshots.set(result.nextCursor, { id, state: next });
+    if (snapshots.size > 12) snapshots.delete(snapshots.keys().next().value);
+  }
+  return result;
+}
+
+async function playlist(id) {
+  const revision = loginRevision;
+  const { header, tracks, next } = await readPage(id, 100, undefined);
+  let state = next;
+  while (state && tracks.length < 5000) {
+    if (revision !== loginRevision) throw sourceError("UNAVAILABLE", "哔哩哔哩账号已切换");
+    const part = await readPage(id, Math.min(100, 5000 - tracks.length), state);
+    tracks.push(...part.tracks);
+    state = part.next;
+  }
+  if (revision !== loginRevision) throw sourceError("UNAVAILABLE", "哔哩哔哩账号已切换");
+  return { ...header, tracks, trackCount: tracks.length };
+}
+
+// Replies belong to the upload, not a specific part. Verify the part before
+// looking up the upload's own aid and never include user IDs in the result.
+async function comments(id, { limit, cursor }) {
+  const video = splitBiliID(id);
+  if (!video) throw sourceError("NOT_FOUND", "无效的视频 ID");
+  const page = Number(cursor ?? 1);
+  if (!Number.isInteger(page) || page < 1 || page > 20 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw sourceError("INVALID_RESPONSE", "评论分页参数异常");
+  }
+  const session = await storage.get("session");
+  const { data: view } = await requestJSON(`${API_BASE}web-interface/view?bvid=${video.bvid}`, session);
+  if (view?.bvid !== video.bvid || !Number.isSafeInteger(view.aid) || view.aid < 1 ||
+      (video.cid && view.cid !== video.cid && !view.pages?.some(p => p?.cid === video.cid))) {
+    throw sourceError("INVALID_RESPONSE", "视频分 P 不匹配");
+  }
+  await checkLogin(session);
+  const { data } = await requestJSON(`${API_BASE}v2/reply?type=1&oid=${view.aid}&sort=0&nohot=1&ps=${limit}&pn=${page}`, session);
+  await checkLogin(session);
+  if (!data?.page || (data.page.num && Number(data.page.num) !== page)) throw sourceError("INVALID_RESPONSE", "视频评论分页异常");
+  if ((data.replies == null || data.replies.length === 0) && !data.page.size && !data.page.num && view.stat?.reply > 0) {
+    throw sourceError(session ? "UNAVAILABLE" : "AUTH_REQUIRED", session ? "视频评论暂不可用" : "请登录哔哩哔哩查看视频评论");
+  }
+  if (data.replies == null && !data.page.count) return { items: [] };
+  if (!Array.isArray(data.replies)) throw sourceError("INVALID_RESPONSE", "视频评论格式异常");
+  const items = [];
+  for (const row of data.replies.slice(0, limit)) {
+    const key = row?.rpid_str ?? row?.rpid;
+    const text = row?.content?.message;
+    if ((row?.oid != null && String(row.oid) !== String(view.aid)) || (typeof key !== "string" && !Number.isSafeInteger(key)) ||
+        !/^[1-9]\d*$/.test(key) || typeof text !== "string" || !text.trim()) continue;
+    items.push({ id: String(key), author: String(row.member?.uname || ""), text,
+      timeMs: Number.isSafeInteger(row.ctime) ? row.ctime * 1000 : 0, likes: Number.isSafeInteger(row.like) ? row.like : 0 });
+  }
+  return items.length && page < 20 && page * limit < data.page.count ? { items, nextCursor: String(page + 1) } : { items };
 }
 
 // The uploader is often a channel, not a performer. Use the seed video's
@@ -257,7 +406,7 @@ async function musicRadio(track) {
     if (video.videos !== 1 || !(duration >= 60 && duration <= 900)) continue;
     if (!BV_RE.test(bvid) || seen.has(bvid) || !Number.isSafeInteger(cid) || cid <= 0) continue;
     const title = stripHighlight(video.title).trim();
-    if (!title) continue;
+    if (!title || /解说|乐评|盘点|reaction|教程|纯聊天/i.test(title)) continue;
     seen.add(bvid);
     tracks.push({
       id: `${bvid}.${cid}`,
@@ -271,14 +420,20 @@ async function musicRadio(track) {
   return tracks;
 }
 
-async function searchBilibili(query, supportsLists) {
+async function searchBilibili(query, supportsLists, options) {
   const q = String(query || "").trim();
   if (!q) return [];
   const bv = q.match(/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/(BV[0-9A-Za-z]{10})(?:[/?#]|$)/)?.[1] || q;
   if (BV_RE.test(bv)) {
     return lookupBV(bv, supportsLists ? "summary" : "legacy");
   }
-  const data = await apiGet("web-interface/search/all/v2", { keyword: q });
+  const page = Number(options?.cursor ?? 1);
+  const limit = options?.limit ?? 50;
+  if (!Number.isInteger(page) || page < 1 || page > 20 || !Number.isInteger(limit) || limit < 1) {
+    throw sourceError("INVALID_RESPONSE", "哔哩哔哩搜索分页参数异常");
+  }
+  const data = await apiGet("web-interface/search/all/v2", { keyword: q, page });
+  if (data?.page != null && Number(data.page) !== page) throw sourceError("INVALID_RESPONSE", "哔哩哔哩搜索页码不匹配");
   const groups = data && Array.isArray(data.result) ? data.result : [];
   const seen = new Set();
   const tracks = [];
@@ -304,41 +459,46 @@ async function searchBilibili(query, supportsLists) {
   }
   // Collect by BV so concurrent requests cannot reorder the results.
   const lists = new Map();
-  for (let i = 0; i < tracks.length; i += 4) {
+  let throttled = false;
+  for (let i = 0; i < tracks.length && !throttled; i += 4) {
     await Promise.all(tracks.slice(i, i + 4).map(async (track) => {
       let pages;
       try {
         pages = await apiGet("player/pagelist", { bvid: track.id });
       } catch (err) {
         // Avoid doubling traffic when Bilibili is rate limiting requests.
-        if (!supportsLists || err.code === -412 || err.code === -352 || /HTTP (412|429)/.test(err.message)) return;
+        if (err.code === "RATE_LIMITED") throttled = true;
+        if (!supportsLists || throttled) return;
       }
       if (supportsLists && (!Array.isArray(pages) || !pages.length)) {
         try {
           const view = await apiGet("web-interface/view", { bvid: track.id });
           if (view?.bvid === track.id) pages = view.pages;
-        } catch {
+        } catch (err) {
+          if (err.code === "RATE_LIMITED") throttled = true;
           // Keep the existing BV resolver available for unclassified videos.
           return;
         }
       }
       if (!Array.isArray(pages) || pages.length < 2) return;
-      if (supportsLists) {
+      // Only the first search page can carry playlist summaries.
+      if (supportsLists && page === 1) {
         lists.set(track.id, summary(track, pages.length));
         return;
       }
       const first = pages[0];
-      if (!first?.cid) return;
+      if (!Number.isSafeInteger(first?.cid) || first.cid < 1) return;
       track.id += `.${first.cid}`;
       track.title += ` — ${stripHighlight(first.part || "P1")}`;
       track.durationMs = (Number(first.duration) || 0) * 1000;
     }));
   }
-  if (!lists.size) return tracks;
-  return {
-    tracks: tracks.filter(track => !lists.has(track.id)),
-    playlists: tracks.map(track => lists.get(track.id)).filter(Boolean),
-  };
+  if (!lists.size && !options) return tracks;
+  const result = { tracks: tracks.filter(track => !lists.has(track.id)).slice(0, limit) };
+  if (lists.size && page === 1) result.playlists = tracks.map(track => lists.get(track.id)).filter(Boolean);
+  const pages = Number(data?.pageinfo?.video?.pages ?? data?.numPages);
+  if (options && result.tracks.length && page < Math.min(20, pages)) result.nextCursor = String(page + 1);
+  return result;
 }
 
 function audioURLs(rep) {
@@ -398,6 +558,7 @@ async function resolveBilibili(track, options) {
   let firstPartDuration = 0;
   if (!cid) {
     const view = await apiGet("web-interface/view", { bvid });
+    if (view?.bvid !== bvid) throw sourceError("INVALID_RESPONSE", "哔哩哔哩视频信息不匹配");
     const pages = view?.pages;
     cid = Number(pages?.[0]?.cid || view?.cid);
     // Old queue entries and favorites can carry the full upload duration.
@@ -406,7 +567,7 @@ async function resolveBilibili(track, options) {
       firstPartDuration = Number(pages[0].duration) * 1000;
     }
   }
-  if (!cid) {
+  if (!Number.isSafeInteger(cid) || cid < 1) {
     throw new Error("无法获取视频分 P 信息");
   }
   const data = await apiGet("player/playurl", { bvid, cid, fnval: 16 });
@@ -449,6 +610,7 @@ async function resolveBilibili(track, options) {
 
 export default function activate(api) {
   storage = api.storage;
+  resetLists();
   const offSource = api.sources.register({
     id: "bilibili",
     name: "哔哩哔哩",
@@ -456,12 +618,12 @@ export default function activate(api) {
     selectQuality: true,
     auth: {
       status: account,
-      signOut: () => storage.delete("session"),
+      signOut: () => { resetLists(); return storage.delete("session"); },
       qr: { start: startQR, poll: pollQR },
     },
-    library: { playlists: () => favorites() },
-    playlist,
-    search: query => searchBilibili(query, api.sources.searchPlaylists),
+    library: { playlists: folders },
+    playlist, playlistPage, comments,
+    search: (query, options) => searchBilibili(query, api.sources.searchPlaylists, options),
     radio: musicRadio,
     // Each part needs a separate playurl query. Bound speculative traffic.
     availabilityBatch: (ids) => Promise.all(ids.slice(0, 3).map(async (id) => {
@@ -470,8 +632,8 @@ export default function activate(api) {
         return { id, state: audio.durationMs > 0 ? "playable" : "unknown" };
       } catch (error) {
         if (error.preview) return { id, state: "preview" };
-        if (error.code === -404) return { id, state: "unavailable" };
-        if (error.code === -403) return { id, state: "restricted" };
+        if (error.code === "NOT_FOUND") return { id, state: "unavailable" };
+        if (error.code === "PERMISSION_DENIED") return { id, state: "restricted" };
         return { id, state: "unknown" };
       }
     })),
@@ -479,6 +641,7 @@ export default function activate(api) {
   });
 
   return () => {
+    resetLists();
     offSource();
   };
 }
