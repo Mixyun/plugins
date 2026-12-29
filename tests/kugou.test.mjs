@@ -176,7 +176,7 @@ test("Kugou search keeps metadata, advances by raw page and reports throttling",
     if (page === 3) return new Response(null, { status: 429 });
     assert.equal(q.get("pagesize"), "2");
     const item = { FileHash: String(page).repeat(32), SongName: "<em>Demo</em>", SingerName: "A、B", AlbumName: "D",
-      Language: "国语", Genre: "Pop", ISRC: "abxyz1234567", PublishDate: "2021-01-01", AlbumImage: "http://img.kugou.com/{size}/test" };
+      trans_param: { language: "国语" }, Genre: "Pop", ISRC: "abxyz1234567", PublishDate: "2021-01-01", AlbumImage: "http://img.kugou.com/{size}/test" };
     return Response.json({ status: 1, data: { total: 3, lists: page === 1 ? [item, item] : [item] } });
   });
   const first = await search("test", { limit: 2 });
@@ -254,4 +254,38 @@ test("Kugou newest comments bind to the requested hash without sending account d
   assert.deepEqual(first, { nextCursor: "2", items: [{ id: "9876543210123456789", author: "A", text: "Test", timeMs: 1767225600000, likes: 3 }] });
   assert.deepEqual(await comments(hash, { limit: 2, cursor: first.nextCursor }), { items: [] });
   await assert.rejects(comments("../", { limit: 2 }), { code: "NOT_FOUND" });
+});
+
+test("Kugou follows host video ranking, retries the title alone and excludes unrelated recordings", async t => {
+  const { api } = makeMockAPI();
+  let provider;
+  api.lyrics = { registerProvider(value) { provider = value; return () => { provider = null; }; } };
+  const stop = activate(api);
+  assert.equal(provider.id, "kugou");
+  const requests = [];
+  const video = { id: "pl:bilibili/bilibili:BV1xx411c7mD.2", durationMs: 180000 };
+  const query = { title: "Fixture", artist: "Band" };
+  t.mock.method(globalThis, "fetch", async url => {
+    const u = new URL(url);
+    if (u.pathname === "/song_search_v2") {
+      const keyword = u.searchParams.get("keyword");
+      requests.push(keyword);
+      const item = { SongName: "Fixture", SingerName: "Band", FileHash: "A".repeat(32), Duration: 180 };
+      const lists = [{ ...item, SongName: "Fixture (Live)" }, { ...item, FileHash: "B".repeat(32), Duration: 240 }];
+      if (keyword === "Fixture") lists.push({ ...item, FileHash: "C".repeat(32) });
+      return Response.json({ status: 1, data: { lists } });
+    }
+    if (u.pathname === "/v1/search") {
+      requests.push(u.searchParams.get("hash"));
+      return Response.json({ candidates: [{ id: 1, accesskey: "test" }] });
+    }
+    assert.equal(u.pathname, "/download");
+    return Response.json({ content: Buffer.from("[00:00]Fixture").toString("base64") });
+  });
+  const result = await provider.query(video, { ...query, rankSongs: songs => songs.length === 3 ? [2] : [] });
+  assert.equal(result.lines[0].text, "Fixture");
+  assert.equal(await provider.query({ id: "other:1", durationMs: 180000 }, query), null);
+  assert.deepEqual(requests, ["Fixture Band", "Fixture", "C".repeat(32), "Fixture Band"]);
+  stop();
+  assert.equal(provider, null);
 });

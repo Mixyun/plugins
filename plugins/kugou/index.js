@@ -188,7 +188,8 @@ function recordingMetadata(item) {
   if (published) info.releaseYear = Number(published[1]);
   const isrc = item.ISRC || item.Isrc;
   if (typeof isrc === "string" && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(isrc)) info.isrc = isrc.toUpperCase();
-  if (typeof item.Language === "string" && item.Language.trim()) info.language = item.Language.trim();
+  const language = item.Language || item.trans_param?.language;
+  if (typeof language === "string" && language.trim()) info.language = language.trim();
   if (typeof item.Genre === "string" && item.Genre.trim()) info.genre = item.Genre.trim();
   return info;
 }
@@ -316,7 +317,7 @@ async function searchKugou(query, roam = false, options) {
   const seen = new Set();
   const tracks = [];
   const session = await getSession();
-  for (const item of lists) {
+  for (const item of lists.slice(0, size)) {
     if (!item || typeof item !== "object") continue;
     // The anonymous playback endpoint accepts privilege 8 even when
     // PayType is nonzero. Privilege 10 requires payment.
@@ -415,6 +416,38 @@ async function resolveKugou(track) {
   };
 }
 
+function recordingKey(value) {
+  return String(value || "").toLowerCase().replace(/[\s《》「」!！,.，。?？'’]+/g, "");
+}
+
+async function providerLyrics(track, query) {
+  if (/^pl:kugou\/kugou:[a-f0-9]{32}$/i.test(track?.id)) return lyrics(track);
+  const title = query?.title?.trim();
+  if (!title) return null;
+  const artist = query.artist?.trim();
+  const duration = query.durationMs || track?.durationMs;
+  const songs = await searchKugou(artist ? `${title} ${artist}` : title);
+  let matches;
+  if (query.rankSongs) {
+    // Video titles are parsed by the host. An uploader is not a song credit.
+    matches = query.rankSongs(songs).map(i => songs[i]).filter(Boolean);
+    if (!matches.length && artist) {
+      const more = await searchKugou(title);
+      matches = query.rankSongs(more).map(i => more[i]).filter(Boolean);
+    }
+  } else {
+    matches = songs.filter(song => recordingKey(song.title) === recordingKey(title) &&
+      (!artist || song.artists.some(ref => recordingKey(ref.name) === recordingKey(artist))) &&
+      (!duration || (song.durationMs > 0 && Math.abs(song.durationMs - duration) <= 10000)));
+    if (duration) matches.sort((a, b) => Math.abs(a.durationMs - duration) - Math.abs(b.durationMs - duration));
+  }
+  for (const candidate of matches.slice(0, 2)) {
+    const result = await lyrics(candidate);
+    if (result) return result;
+  }
+  return null;
+}
+
 export default function activate(host) {
   api = host;
   pendingQR = null;
@@ -444,13 +477,16 @@ export default function activate(host) {
       const seed = normalizeHash(String(track.id || "").split(":").pop());
       const songs = await searchKugou(artist, true);
       return songs.filter(song => song.id !== seed &&
+        (!track.title || recordingKey(song.title) !== recordingKey(track.title)) &&
         song.artists.some(singer => singer.name.toLowerCase() === artist.toLowerCase()));
     },
     roam: (tag) => tag === "liked" ? [] : searchKugou(tag, true),
     resolve: resolveKugou,
   });
 
+  const offLyrics = api.lyrics?.registerProvider({ id: "kugou", name: "酷狗音乐", query: providerLyrics });
   return () => {
+    offLyrics?.();
     offSource();
   };
 }

@@ -30,7 +30,7 @@
       "name": "酷狗音乐",
       "version": "1.3.0",
       "author": "Shizuku11451",
-      "description": "接入酷狗音乐扫码登录、搜索分页、歌曲资料、同步歌词、最新评论、按账号权限播放与漫游。",
+      "description": "接入酷狗音乐扫码登录、搜索分页、歌曲资料、跨音源同步歌词、最新评论、按账号权限播放与漫游。",
       "source": "kugou",
       "icon": "icon.jpg",
       "path": "plugins/kugou",
@@ -40,8 +40,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "b976aa1655c7ff4ac444d5a063a16a1fcfdadc6e237475c6e1a2a769149ba9b4",
-        "index.js": "0feaf6f1cac8bd952fe336b21775782b0b2fb8c717a8a318577e59a31dcae03c",
+        "plugin.json": "2a82ee212dc4620674e80393a2301ffdf743835b7ba4a15ca28f7b1d5c67a512",
+        "index.js": "1cf1d9ca3f3dc2767020cc6f569e87f86d8a591a00d390212a6bc8e0b7fa1791",
         "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
