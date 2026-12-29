@@ -344,7 +344,8 @@ test("netease native slots handle QR login, personal collections and roam", asyn
       { url: "https://p1.music.126.net/my-likes.jpg?param=544y544", width: 544, height: 544 },
     ]);
     assert.equal((await library.liked())[0].id, String(SONG.id));
-    const [recommend, charts] = await home();
+    const [recommend, daily, charts] = await home();
+    assert.equal(daily.tracks[0].id, String(SONG.id));
     assert.equal(recommend.key, "recommend");
     assert.equal(recommend.playlists[0].title, "每日推荐");
     assert.equal(recommend.playlists[1].id, String(saved.id));
@@ -384,9 +385,10 @@ test("NetEase groups daily songs into one playlist and preserves their order", a
   });
 
   const shelves = await home();
-  assert.deepEqual(shelves.map(s => s.key), ["recommend", "charts"]);
+  assert.deepEqual(shelves.map(s => s.key), ["recommend", "for-you", "charts"]);
   assert.deepEqual(shelves[0].playlists.map(p => p.title), ["每日推荐", "Mix"]);
   assert.equal(shelves[0].tracks, undefined);
+  assert.deepEqual(shelves[1].tracks.map(t => t.id), ["42", String(SONG.id)]);
   const card = shelves[0].playlists[0];
   assert.equal(card.trackCount, 2);
   assert.equal(card.tracks.length, 0);

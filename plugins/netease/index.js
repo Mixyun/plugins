@@ -620,7 +620,9 @@ async function recommendedShelf() {
   if (daily.status === "rejected" && lists.status === "rejected") throw daily.reason;
   const playlists = lists.value || [];
   if (daily.value) playlists.unshift({ ...daily.value, tracks: [] });
-  return { key: "recommend", title: "推荐歌单", playlists };
+  const shelves = [{ key: "recommend", title: "推荐歌单", playlists }];
+  if (daily.value) shelves.push({ key: "for-you", title: "每日推荐", tracks: daily.value.tracks.slice(0, 40) });
+  return shelves;
 }
 
 async function home() {
@@ -633,7 +635,7 @@ async function home() {
   const results = await Promise.allSettled(shelves);
   const available = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (available.length === 0) throw results[0].reason;
-  return available;
+  return available.flat();
 }
 
 // Use the exact session checked here for the write. Never retry a mutation

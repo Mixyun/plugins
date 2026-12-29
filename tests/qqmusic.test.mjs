@@ -130,6 +130,7 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
     assert.equal(tracks[0].artwork[0].url, "https://y.gtimg.cn/music/photo_new/T002R300x300M000000MkMni19ClKG.jpg");
 
     const audio = await src.resolve({ id: `pl:qqmusic/qqmusic:${mid}`, title: "晴天" }, { quality: "best" });
+    assert.deepEqual(audio.qualityReport, { tier: "high" });
     assert.equal(audio.url, `https://ws.stream.qqmusic.qq.com/M800${mid}.mp3?vkey=test`);
     assert.equal(audio.mimeType, "audio/mpeg");
     assert.equal(audio.headers.Referer, "https://y.qq.com/");
@@ -216,6 +217,7 @@ test("QQ login verifies the account before saving, loads liked songs and keeps c
   verified = true;
   assert.equal((await auth.qr.poll(qr.key)).status, "signedIn");
   assert.equal((await auth.status()).name, "Listener");
+  assert.equal((await auth.status()).id, "42");
   const [list] = await source.library.playlists();
   const liked = await source.library.liked();
   assert.equal(liked.length, 2);
@@ -435,4 +437,58 @@ test("QQ playlist pages preserve repeats, use the raw offset and pin the verifie
   await assert.rejects(playlistPage("list.42.9", next), { code: "UNAVAILABLE" });
   assert.deepEqual(offsets, [0, 3, 3]);
   assert.equal(lists, 1);
+});
+
+
+test("QQ Music keeps account recommendations separate from public radio", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { home, radio, auth } = registered.sources[0];
+  const mid = "00000000000001";
+  const seed = { mid, name: "Seed" };
+  const next = { mid: "00000000000002", name: "Next" };
+  const session = JSON.stringify({ uin: "42", key: "sample" });
+  let mode = "ok", feed = 0, related = 0;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req, comm } = JSON.parse(init.body);
+    const reply = data => ({ ok: true, json: async () => ({ code: 0, req: { code: 0, data } }) });
+    if (req.method === "get_radio_track") {
+      feed++;
+      assert.equal(comm.uin, "42");
+      assert.equal(req.param.id, 99);
+      assert.match(init.headers.Cookie, /qqmusic_key=sample/);
+      if (mode === "switch") await auth.signOut();
+      if (mode === "bad") return reply({ tracks: {} });
+      if (mode === "empty") return reply({ tracks: [] });
+      return reply({ tracks: [seed, seed, {}, next] });
+    }
+    assert.equal(init.headers.Cookie, undefined);
+    assert.equal(comm.authst, undefined);
+    if (req.method === "get_song_detail_yqq") {
+      assert.equal(req.param.song_mid, mid);
+      return reply({ track_info: { mid: mode === "wrong" ? next.mid : mid, id: 123 } });
+    }
+    assert.equal(req.method, "GetSimilarSongs");
+    assert.equal(req.param.songid, 123);
+    related++;
+    return reply({ retcode: 0, vecSong: [seed, next, next, null].map(track => ({ track })) });
+  });
+  assert.deepEqual(await home(), []);
+  assert.equal(feed, 0);
+  api.storage.set("session", session);
+  const [shelf] = await home();
+  assert.equal(shelf.key, "for-you");
+  assert.deepEqual(shelf.tracks.map(t => t.id), [mid, next.mid]);
+  const track = { id: "pl:qqmusic/qqmusic:" + mid };
+  assert.deepEqual((await radio(track)).map(t => t.id), [next.mid]);
+  mode = "wrong";
+  await assert.rejects(radio(track), { code: "INVALID_RESPONSE" });
+  assert.equal(related, 1);
+  mode = "empty";
+  assert.deepEqual(await home(), []);
+  mode = "bad";
+  await assert.rejects(home(), { code: "INVALID_RESPONSE" });
+  mode = "switch";
+  await assert.rejects(home(), /已切换/);
+  assert.deepEqual(await home(), []);
 });

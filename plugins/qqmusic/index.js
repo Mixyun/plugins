@@ -277,7 +277,7 @@ async function profile(session) {
   }, session);
   const data = result.req && result.req.data;
   if (result.code !== 0 || !data || result.req.code !== 0 || String(data.uin) !== session.uin) return { signedIn: false };
-  return { signedIn: true, name: data.nick || data.nickname || session.uin, avatar: data.headurl || "" };
+  return { signedIn: true, id: session.uin, name: data.nick || data.nickname || session.uin, avatar: data.headurl || "" };
 }
 
 async function gatewayRequest(module, method, param, session) {
@@ -512,6 +512,40 @@ async function metadataBatch(ids) {
   return rows;
 }
 
+async function numericSongID(mid) {
+  // The reader uses a numeric song ID. Only use a detail row for this MID.
+  const detail = await gatewayRequest("music.pf_song_detail_svr", "get_song_detail_yqq", { song_mid: mid });
+  const song = detail.track_info;
+  if (song?.mid !== mid || !/^[1-9]\d{0,19}$/.test(String(song.id)) ||
+      (typeof song.id !== "string" && !Number.isSafeInteger(song.id))) {
+    throw sourceError("INVALID_RESPONSE", "无法确认 QQ 音乐歌曲 ID");
+  }
+  return song.id;
+}
+
+// Only the private feed needs a session. Similar songs use public metadata.
+async function home() {
+  const session = await currentSession();
+  if (!session) return [];
+  const data = await gatewayRequest("music.radioProxy.MbTrackRadioSvr", "get_radio_track", {
+    id: 99, num: 5, from: 0, scene: 0, song_ids: [],
+  }, session);
+  if (!Array.isArray(data.tracks)) throw sourceError("INVALID_RESPONSE", "QQ 音乐推荐格式异常");
+  const tracks = toTracks(data.tracks).slice(0, 40);
+  if (data.tracks.length && !tracks.length) throw sourceError("INVALID_RESPONSE", "QQ 音乐推荐歌曲无效");
+  return tracks.length ? [{ key: "for-you", title: "猜你喜欢", tracks }] : [];
+}
+
+async function radio(track) {
+  const mid = String(track?.id || "").split(":").pop();
+  if (!validMID(mid)) throw sourceError("NOT_FOUND", "无效的 QQ 音乐曲目 MID");
+  const songid = Number(await numericSongID(mid));
+  if (!Number.isSafeInteger(songid)) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌曲 ID 越界");
+  const data = await gatewayRequest("music.recommend.TrackRelationServer", "GetSimilarSongs", { songid });
+  if (data.retcode || !Array.isArray(data.vecSong)) throw sourceError("INVALID_RESPONSE", "QQ 音乐相似歌曲格式异常");
+  return toTracks(data.vecSong.map(row => row?.track)).filter(song => song.id !== mid).slice(0, 50);
+}
+
 async function comments(mid, { limit, cursor }) {
   if (!validMID(mid)) throw sourceError("NOT_FOUND", "无效的 QQ 音乐曲目 MID");
   let page = 0, seq = "";
@@ -521,15 +555,9 @@ async function comments(mid, { limit, cursor }) {
     page = Number(match[1]);
     seq = match[2];
   }
-  // The reader uses a numeric song ID. Only use a detail row for this MID.
-  const detail = await gatewayRequest("music.pf_song_detail_svr", "get_song_detail_yqq", { song_mid: mid });
-  const song = detail.track_info;
-  if (song?.mid !== mid || !/^[1-9]\d{0,19}$/.test(String(song.id)) ||
-      (typeof song.id !== "string" && !Number.isSafeInteger(song.id))) {
-    throw sourceError("INVALID_RESPONSE", "无法确认 QQ 音乐歌曲 ID");
-  }
+  const songID = await numericSongID(mid);
   const result = await gatewayRequest("music.globalComment.CommentRead", "GetNewCommentList", {
-    BizType: 1, BizId: String(song.id), PageNum: page, PageSize: limit,
+    BizType: 1, BizId: String(songID), PageNum: page, PageSize: limit,
     LastCommentSeqNo: seq, HashTagID: "", PicEnable: 0, AudioEnable: 0, SelfSeeEnable: 0,
   });
   const list = result.CommentList;
@@ -722,6 +750,12 @@ async function resolveOnce(mid, filename, session) {
   };
 }
 
+function qualityOf(url) {
+  const path = url.split(/[?#]/)[0].split("/").pop();
+  if (/^M800[A-Za-z0-9]+\.mp3$/i.test(path)) return { tier: "high" };
+  if (/^(?:M500[A-Za-z0-9]+\.mp3|C400[A-Za-z0-9]+\.m4a)$/i.test(path)) return { tier: "standard" };
+}
+
 async function resolveQQMusic(track, options) {
   const idStr = String((track && track.id) || "");
   const parts = idStr.split(":");
@@ -748,6 +782,9 @@ async function resolveQQMusic(track, options) {
   }
   return {
     url: found.url,
+    // Report only the variant actually returned by the gateway, since it
+    // can differ from the filename we asked for.
+    qualityReport: qualityOf(found.url),
     mimeType: mimeForURL(found.url),
     headers: { Referer: QQ_REFERER },
     trackId: idStr,
@@ -804,6 +841,8 @@ export default function activate(api) {
       qr: { start: startQR, poll: (key) => pollQR(key, api.crypto) },
     },
     library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist(), likedPage },
+    home,
+    radio,
     playlist: openPlaylist,
     playlistPage,
     comments,
