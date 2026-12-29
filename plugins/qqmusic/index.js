@@ -424,11 +424,12 @@ async function openPlaylist(id) {
     const list = await artistPage(id, { limit: 100 });
     let cursor = list.nextCursor;
     delete list.nextCursor;
-    for (let page = 1; cursor && page < 56; page++) {
+    for (let page = 1; cursor && page < 50; page++) {
       const part = await artistPage(id, { limit: 100, cursor });
       list.tracks.push(...part.tracks);
       cursor = part.nextCursor;
     }
+    if (cursor) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌手作品分页不完整");
     return list;
   }
   const revision = playlistSession;
@@ -723,8 +724,9 @@ async function openArtist(id) {
     id, name, description: String(row.ex_info?.desc || ""),
     artwork: [{ url: `https://y.gtimg.cn/music/photo_new/T001R300x300M000${id}.jpg`, width: 300, height: 300 }],
     songsId: "artist." + id,
-    topTracks: toTracks((songs?.songList || []).map(s => s?.songInfo)),
-    albums: albums.filter(a => a.kind === "album"), singles: albums.filter(a => a.kind !== "album"), related: [],
+    topTracks: toTracks((songs?.songList || []).map(s => s?.songInfo)).slice(0, 50),
+    albums: albums.filter(a => a.kind === "album").slice(0, 100),
+    singles: albums.filter(a => a.kind !== "album").slice(0, 100), related: [],
   };
 }
 
@@ -734,11 +736,12 @@ async function artistPage(id, { limit, cursor }) {
   if (!validMID(mid) || !Number.isSafeInteger(offset) || offset < 0 || offset >= 5000 || !Number.isInteger(limit) || limit < 1) {
     throw sourceError("INVALID_RESPONSE", "QQ 音乐歌手分页参数异常");
   }
+  limit = Math.min(100, limit);
   const tracks = [];
   let total, more;
   // The gateway may return 30 rows regardless of the requested number.
   // Keep the raw offset, even when a host requests fewer than 30 tracks.
-  for (let page = 0; page < 3; page++) {
+  for (let page = 0; page < 4; page++) {
     const data = await singerSongs(mid, offset);
     const rows = data.songList.slice(0, Math.min(limit - tracks.length, 5000 - offset));
     total = Number(data.totalNum) || 0;

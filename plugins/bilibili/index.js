@@ -165,7 +165,7 @@ async function favoriteBatch(id, state, limit) {
       throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹信息不匹配");
     }
     header ??= folderSummary(info, me);
-    if (!Array.isArray(data.medias) && (data.medias != null || data.has_more || info.media_count > 0)) {
+    if (Array.isArray(data.medias) ? data.medias.length > 20 : (data.medias != null || data.has_more || info.media_count > 0)) {
       throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹内容异常");
     }
     for (const video of data.medias || []) {
@@ -181,7 +181,8 @@ async function favoriteBatch(id, state, limit) {
     }
     more = Boolean(data.has_more) && page < 250;
     page++;
-    if (!state && pending.length) break; // show the first rows immediately
+    // Large folders need all 50 host pages to fit 5,000 videos.
+    if (!state && pending.length && !(info.media_count > 4900)) break;
   }
   const tracks = pending.splice(0, limit);
   if (more && !tracks.length) throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹分页没有可用视频");
@@ -268,6 +269,7 @@ async function lookupBV(bvid, mode) {
     if (!Number.isSafeInteger(page?.cid) || page.cid <= 0 || seen.has(page.cid)) continue;
     seen.add(page.cid);
     tracks.push(partTrack(video, page, index));
+    if (tracks.length >= 5000) break;
   }
   if (!tracks.length) throw new Error("无法获取视频分 P 信息");
   return mode === "detail" ? { ...summary(video, tracks.length), tracks } : tracks;
@@ -368,7 +370,7 @@ async function comments(id, { limit, cursor }) {
   const { data } = await requestJSON(`${API_BASE}v2/reply?type=1&oid=${view.aid}&sort=0&nohot=1&ps=${limit}&pn=${page}`, session);
   await checkLogin(session);
   if (!data?.page || (data.page.num && Number(data.page.num) !== page)) throw sourceError("INVALID_RESPONSE", "视频评论分页异常");
-  if (data.replies == null && !data.page.size && !data.page.num && view.stat?.reply > 0) {
+  if ((data.replies == null || data.replies.length === 0) && !data.page.size && !data.page.num && view.stat?.reply > 0) {
     throw sourceError(session ? "UNAVAILABLE" : "AUTH_REQUIRED", session ? "视频评论暂不可用" : "请登录哔哩哔哩查看视频评论");
   }
   if (data.replies == null && !data.page.count) return { items: [] };
@@ -479,12 +481,13 @@ async function searchBilibili(query, supportsLists, options) {
         }
       }
       if (!Array.isArray(pages) || pages.length < 2) return;
-      if (supportsLists) {
+      // Only the first search page can carry playlist summaries.
+      if (supportsLists && page === 1) {
         lists.set(track.id, summary(track, pages.length));
         return;
       }
       const first = pages[0];
-      if (!first?.cid) return;
+      if (!Number.isSafeInteger(first?.cid) || first.cid < 1) return;
       track.id += `.${first.cid}`;
       track.title += ` — ${stripHighlight(first.part || "P1")}`;
       track.durationMs = (Number(first.duration) || 0) * 1000;

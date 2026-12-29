@@ -458,3 +458,20 @@ test("Bilibili search advances by video page, stops probing on throttle and avoi
   assert.notEqual(first.tracks[0].id, next.tracks[0].id);
   await assert.rejects(source.search("Demo", { limit: 20, cursor: "0" }), { code: "INVALID_RESPONSE" });
 });
+
+test("Bilibili continuation pages keep the first playable part when the host only accepts tracks", async t => {
+  const { api, registered } = makeMockAPI();
+  api.sources.searchPlaylists = true;
+  t.after(activate(api));
+  const bvid = "BV1xx411c7mD";
+  t.mock.method(globalThis, "fetch", async url => {
+    const data = url.includes("/pagelist") ? [{ cid: 1, part: "First", duration: 150 }, { cid: 2 }]
+      : { page: 2, numPages: 3, result: [{ result_type: "video", data: [{ bvid, title: "Demo" }] }] };
+    return Response.json({ code: 0, data });
+  });
+  const page = await registered.sources[0].search("Demo", { limit: 50, cursor: "2" });
+  assert.equal(page.playlists, undefined);
+  assert.equal(page.tracks[0].id, bvid + ".1");
+  assert.equal(page.tracks[0].durationMs, 150000);
+  assert.equal(page.nextCursor, "3");
+});

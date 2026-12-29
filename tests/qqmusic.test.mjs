@@ -578,3 +578,24 @@ test("QQ one-shot collections preserve playlist repeats but deduplicate likes an
   invalid = true;
   await assert.rejects(source.library.liked(), { code: "INVALID_RESPONSE" });
 });
+
+test("QQ artist pages fill the host limit even when the gateway caps each request at 30", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const singerMid = "A".repeat(14), offsets = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { begin } = JSON.parse(init.body).req.param;
+    offsets.push(begin);
+    const songList = Array.from({ length: Math.min(30, 101 - begin) }, (_, i) => ({
+      songInfo: { mid: String(begin + i).padStart(14, "0"), name: "Song " + (begin + i) },
+    }));
+    return Response.json({ code: 0, req: { code: 0, data: { singerMid, songList, totalNum: 101 } } });
+  });
+  const { playlistPage } = registered.sources[0];
+  const first = await playlistPage("artist." + singerMid, { limit: 100 });
+  assert.equal(first.tracks.length, 100);
+  assert.equal(first.nextCursor, "100");
+  const last = await playlistPage(first.id, { limit: 100, cursor: first.nextCursor });
+  assert.deepEqual(last.tracks.map(t => t.title), ["Song 100"]);
+  assert.deepEqual(offsets, [0, 30, 60, 90, 100]);
+});
