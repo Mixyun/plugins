@@ -492,3 +492,89 @@ test("QQ Music keeps account recommendations separate from public radio", async 
   await assert.rejects(home(), /已切换/);
   assert.deepEqual(await home(), []);
 });
+
+test("QQ public catalog links songs to albums, artist releases and paged artist tracks", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", JSON.stringify({ uin: "42", key: "private" }));
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const singerMid = "A".repeat(14), albumMid = "B".repeat(14);
+  const singer = { mid: singerMid, name: "Singer" };
+  const album = { albumMid, albumName: "Record", albumType: "EP", publishDate: "2020-01-01" };
+  const songs = [1, 2, 3].map(i => ({ songInfo: { mid: String(i).repeat(14), name: "Track " + i,
+    singer: [singer], album: { mid: albumMid, name: "Record", pmid: albumMid + "_2" } } }));
+  const offsets = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req, comm } = JSON.parse(init.body);
+    assert.equal(init.headers.Cookie, undefined);
+    assert.equal(comm.authst, undefined);
+    const reply = data => Response.json({ code: 0, req: { code: 0, data } });
+    switch (req.method) {
+      case "DoSearchForQQMusicMobile": return reply({ body: { item_song: [songs[0].songInfo] } });
+      case "GetSingerDetail": return reply({ singer_list: [{ basic_info: { singer_mid: singerMid, name: "Singer" } }] });
+      case "GetAlbumList": return reply({ singerMid, albumList: [album, album], total: 2 });
+      case "GetSingerSongList": return reply({ singerMid, songList: songs.slice(req.param.begin), totalNum: 3 });
+      case "GetAlbumDetail":
+        assert.equal(req.param.albumMId, albumMid);
+        return reply({ basicInfo: album, singer: { singerList: [singer] } });
+      case "GetAlbumSongList":
+        offsets.push(req.param.begin);
+        return reply({ albumMid, totalNum: 3, songList: songs.slice(req.param.begin, req.param.begin + 2) });
+      default: assert.fail(req.method);
+    }
+  });
+  const [track] = await source.search("Demo");
+  assert.ok(track.artwork[0].url.endsWith("_2.jpg"));
+  const detail = await source.album(track.album.id);
+  assert.equal(detail.year, "2020");
+  assert.deepEqual(offsets, [0, 2]);
+  assert.deepEqual(detail.tracks.map(t => t.id), songs.map(s => s.songInfo.mid));
+  const artist = await source.artist(track.artists[0].id);
+  assert.equal(artist.topTracks.length, 3);
+  assert.equal(artist.singles.length, 1);
+  assert.equal(artist.singles[0].id, albumMid);
+  const first = await source.playlistPage(artist.songsId, { limit: 2 });
+  assert.equal(first.nextCursor, "2");
+  const last = await source.playlistPage(artist.songsId, { limit: 2, cursor: first.nextCursor });
+  assert.deepEqual(last.tracks.map(t => t.id), [songs[2].songInfo.mid]);
+  assert.deepEqual((await source.playlist(artist.songsId)).tracks, detail.tracks);
+});
+
+test("QQ rejects unrelated catalog and resolve responses and skips mismatched lyrics", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const mid = "A".repeat(14), other = "B".repeat(14);
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req, req_1 } = JSON.parse(init.body);
+    if (req_1) return Response.json({ req_0: { data: { track_info: { mid: other } } } });
+    const data = { basicInfo: { albumMid: other, albumName: "Other" }, singerMid: other, songList: [],
+      body: { item_song: [{ mid, name: "Demo (Live)" }] } };
+    assert.ok(req);
+    return Response.json({ code: 0, req: { code: 0, data } });
+  });
+  await assert.rejects(source.album(mid), { code: "INVALID_RESPONSE" });
+  await assert.rejects(source.artist(mid), { code: "INVALID_RESPONSE" });
+  await assert.rejects(source.playlistPage("artist." + mid, { limit: 10 }), { code: "INVALID_RESPONSE" });
+  await assert.rejects(source.resolve({ id: mid }), { code: "INVALID_RESPONSE" });
+  assert.equal(await registered.lyrics[0].query({ id: "other:1" }, { title: "Demo" }), null);
+});
+
+test("QQ one-shot collections preserve playlist repeats but deduplicate likes and reject missing pages", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", JSON.stringify({ uin: "42", key: "test" }));
+  t.after(activate(api));
+  const source = registered.sources[0];
+  let invalid = false;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req } = JSON.parse(init.body);
+    const song = { mid: "A".repeat(14), name: "Song" };
+    const data = req.method === "GetPlaylistByUin" ? { v_playlist: [{ tid: 9, dirId: 201, dirName: "Liked" }] }
+      : invalid ? { hasmore: 1, songlist: [] } : { songlist: [song, song], total_song_num: 2 };
+    return Response.json({ code: 0, req: { code: 0, data } });
+  });
+  assert.equal((await source.playlist("list.42.9")).tracks.length, 2);
+  assert.equal((await source.library.liked()).length, 1);
+  invalid = true;
+  await assert.rejects(source.library.liked(), { code: "INVALID_RESPONSE" });
+});

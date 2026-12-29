@@ -8,7 +8,7 @@ function validMID(mid) {
 
 function artworkForAlbumPMID(pmid) {
   const id = String(pmid || "").trim();
-  if (!id || !/^[A-Za-z0-9]+$/.test(id)) return [];
+  if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return [];
   return [
     {
       url: `https://y.gtimg.cn/music/photo_new/T002R300x300M000${id}.jpg`,
@@ -382,6 +382,7 @@ function clearPlaylists() {
 }
 
 async function playlistPage(id, { limit, cursor }) {
+  if (id.startsWith("artist.")) return artistPage(id, { limit, cursor });
   const revision = playlistSession;
   const session = await currentSession();
   if (!session) throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
@@ -408,7 +409,7 @@ async function playlistPage(id, { limit, cursor }) {
   const tracks = toTracks(rows, true);
   const next = offset + rows.length;
   const total = Number(data.total_song_num) || 0;
-  const more = Number(data.hasmore) || next < total;
+  const more = next < 5000 && (Number(data.hasmore) || next < total);
   if ((more || rows.length) && !tracks.length) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页异常");
   if (list && total) list.trackCount = total;
   if (!more) return { ...list, tracks };
@@ -419,26 +420,44 @@ async function playlistPage(id, { limit, cursor }) {
 }
 
 async function openPlaylist(id) {
+  if (id?.startsWith("artist.")) {
+    const list = await artistPage(id, { limit: 100 });
+    let cursor = list.nextCursor;
+    delete list.nextCursor;
+    for (let page = 1; cursor && page < 56; page++) {
+      const part = await artistPage(id, { limit: 100, cursor });
+      list.tracks.push(...part.tracks);
+      cursor = part.nextCursor;
+    }
+    return list;
+  }
+  const revision = playlistSession;
   const session = await currentSession();
+  const liked = id === undefined;
   if (!session) {
-    if (id === undefined) return [];
+    if (liked) return [];
     throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
   }
   const { list, target } = await playlistTarget(session, id);
-  const liked = id === undefined;
   const songs = [];
-  while (songs.length < 5000) {
-    const data = await playlistRows(session, target, songs.length, 100);
-    const page = data.songlist || [];
-    if (songs.length + page.length > 5000) break;
-    songs.push(...page);
-    if (!Number(data.hasmore) && !(songs.length < Number(data.total_song_num))) {
-      const tracks = toTracks(songs);
-      return liked ? tracks : { ...list, tracks, trackCount: tracks.length };
+  let total = 0;
+  for (let page = 0; page < 50 && songs.length < 5000; page++) {
+    if (revision !== playlistSession) throw sourceError("UNAVAILABLE", "请刷新 QQ 音乐歌单");
+    const size = Math.min(100, 5000 - songs.length);
+    const data = await playlistRows(session, target, songs.length, size);
+    if (revision !== playlistSession) throw sourceError("UNAVAILABLE", "请刷新 QQ 音乐歌单");
+    const rows = data.songlist;
+    total = Number(data.total_song_num) || 0;
+    if (!Array.isArray(rows) || rows.length > size || (!rows.length && (Number(data.hasmore) || songs.length < total))) {
+      throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页异常");
     }
-    if (!page.length) break;
+    songs.push(...rows);
+    if (!Number(data.hasmore) && songs.length >= total) break;
+    if (page === 49 && songs.length < 5000) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页不完整");
   }
-  throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页异常或超过曲库上限");
+  const tracks = toTracks(songs, !liked);
+  if (songs.length && !tracks.length) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单歌曲无效");
+  return liked ? tracks : { ...list, tracks, trackCount: total || tracks.length };
 }
 
 function sourceError(code, message) {
@@ -531,7 +550,7 @@ async function home() {
     id: 99, num: 5, from: 0, scene: 0, song_ids: [],
   }, session);
   if (!Array.isArray(data.tracks)) throw sourceError("INVALID_RESPONSE", "QQ 音乐推荐格式异常");
-  const tracks = toTracks(data.tracks).slice(0, 40);
+  const tracks = toTracks(data.tracks.map(row => row?.track || row?.songInfo || row)).slice(0, 40);
   if (data.tracks.length && !tracks.length) throw sourceError("INVALID_RESPONSE", "QQ 音乐推荐歌曲无效");
   return tracks.length ? [{ key: "for-you", title: "猜你喜欢", tracks }] : [];
 }
@@ -543,7 +562,7 @@ async function radio(track) {
   if (!Number.isSafeInteger(songid)) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌曲 ID 越界");
   const data = await gatewayRequest("music.recommend.TrackRelationServer", "GetSimilarSongs", { songid });
   if (data.retcode || !Array.isArray(data.vecSong)) throw sourceError("INVALID_RESPONSE", "QQ 音乐相似歌曲格式异常");
-  return toTracks(data.vecSong.map(row => row?.track)).filter(song => song.id !== mid).slice(0, 50);
+  return toTracks(data.vecSong.map(row => row?.track || row?.songInfo || row)).filter(song => song.id !== mid).slice(0, 50);
 }
 
 async function comments(mid, { limit, cursor }) {
@@ -575,8 +594,9 @@ async function comments(mid, { limit, cursor }) {
   }
   // Public responses can set HasMore while every SeqNo is empty. In that
   // case PageNum alone advances the reader.
-  const last = rows[rows.length - 1]?.SeqNo ?? "";
-  if (Number(list.HasMore) === 1 && items.length && typeof last === "string" && (!last || last !== seq)) {
+  const raw = rows[rows.length - 1]?.SeqNo ?? "";
+  const last = Number.isSafeInteger(raw) ? String(raw) : raw;
+  if (Number(list.HasMore) === 1 && items.length && typeof last === "string" && last.length <= 480 && !/[\r\n\0]/.test(last) && (!last || last !== seq)) {
     return { items, nextCursor: `${page + 1}:${last}` };
   }
   return { items };
@@ -620,6 +640,121 @@ async function searchQQMusic(query, options) {
   return more && tracks.length ? { tracks, nextCursor: String(page + 1) } : { tracks };
 }
 
+function artistRefs(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map(row => {
+    const name = String(row?.name || "").trim();
+    return validMID(row?.mid) ? { id: row.mid, name } : { name };
+  }).filter(ref => ref.name);
+}
+
+function albumSummary(row, artists) {
+  if (!validMID(row?.albumMid) || !row.albumName) return null;
+  const year = releaseYear(row.publishDate);
+  return {
+    id: row.albumMid, title: row.albumName, artists,
+    kind: /single|单曲/i.test(row.albumType) ? "single" : /\bEP\b/i.test(row.albumType) ? "ep" : "album",
+    artwork: artworkForAlbumPMID(row.pmid || row.albumMid),
+    ...(year ? { year: String(year) } : {}),
+    trackCount: Number(row.totalNum) || 0, tracks: [],
+  };
+}
+
+async function openAlbum(id) {
+  if (!validMID(id)) throw sourceError("NOT_FOUND", "无效的 QQ 音乐专辑 MID");
+  const info = await gatewayRequest("music.musichallAlbum.AlbumInfoServer", "GetAlbumDetail", { albumMId: id });
+  const album = albumSummary(info.basicInfo, artistRefs(info.singer?.singerList));
+  if (album?.id !== id) throw sourceError("INVALID_RESPONSE", "QQ 音乐专辑不匹配");
+  // Some responses cap num server-side; advance by the actual row count.
+  for (let begin = 0, page = 0; begin < 500 && page < 20; page++) {
+    const data = await gatewayRequest("music.musichallAlbum.AlbumSongList", "GetAlbumSongList", {
+      albumMid: id, begin, num: Math.min(100, 500 - begin),
+    });
+    if (data.albumMid !== id || !Array.isArray(data.songList) || (data.curBegin != null && Number(data.curBegin) !== begin)) {
+      throw sourceError("INVALID_RESPONSE", "QQ 音乐专辑曲目不匹配");
+    }
+    const rows = data.songList.map(row => row?.songInfo);
+    const tracks = toTracks(rows, true);
+    if (!tracks.length && (rows.length || begin < Number(data.totalNum))) throw sourceError("INVALID_RESPONSE", "QQ 音乐专辑曲目不完整");
+    album.tracks.push(...tracks.slice(0, 500 - begin));
+    begin += rows.length;
+    album.trackCount = Number(data.totalNum) || begin;
+    if (begin >= album.trackCount) break;
+  }
+  return album;
+}
+
+async function singerSongs(mid, begin) {
+  const data = await gatewayRequest("musichall.song_list_server", "GetSingerSongList", {
+    singerMid: mid, order: 1, number: 30, begin,
+  });
+  if (data.singerMid !== mid || !Array.isArray(data.songList)) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌手歌曲不匹配");
+  return data;
+}
+
+async function singerAlbums(mid, ref) {
+  const albums = new Map();
+  for (let begin = 0, page = 0; page < 4; page++) {
+    const data = await gatewayRequest("music.musichallAlbum.AlbumListServer", "GetAlbumList", {
+      singerMid: mid, order: 0, number: 30, begin,
+    }).catch(() => null);
+    if (data?.singerMid !== mid || !Array.isArray(data.albumList)) break;
+    const before = albums.size;
+    for (const row of data.albumList) {
+      const album = albumSummary(row, [ref]);
+      if (album) albums.set(album.id, album);
+    }
+    begin += data.albumList.length;
+    if (albums.size === before || !(begin < Number(data.total))) break;
+  }
+  return [...albums.values()];
+}
+
+async function openArtist(id) {
+  if (!validMID(id)) throw sourceError("NOT_FOUND", "无效的 QQ 音乐歌手 MID");
+  const detail = await gatewayRequest("music.musichallSinger.SingerInfoInter", "GetSingerDetail", {
+    singer_mids: [id], ex_singer: 1, wiki_singer: 0,
+  });
+  const row = detail.singer_list?.find(s => s?.basic_info?.singer_mid === id);
+  const name = row?.basic_info?.name;
+  if (!name) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌手不匹配");
+  const [songs, albums] = await Promise.all([singerSongs(id, 0).catch(() => null), singerAlbums(id, { id, name })]);
+  return {
+    id, name, description: String(row.ex_info?.desc || ""),
+    artwork: [{ url: `https://y.gtimg.cn/music/photo_new/T001R300x300M000${id}.jpg`, width: 300, height: 300 }],
+    songsId: "artist." + id,
+    topTracks: toTracks((songs?.songList || []).map(s => s?.songInfo)),
+    albums: albums.filter(a => a.kind === "album"), singles: albums.filter(a => a.kind !== "album"), related: [],
+  };
+}
+
+async function artistPage(id, { limit, cursor }) {
+  const mid = id.slice(7);
+  let offset = Number(cursor ?? 0);
+  if (!validMID(mid) || !Number.isSafeInteger(offset) || offset < 0 || offset >= 5000 || !Number.isInteger(limit) || limit < 1) {
+    throw sourceError("INVALID_RESPONSE", "QQ 音乐歌手分页参数异常");
+  }
+  const tracks = [];
+  let total, more;
+  // The gateway may return 30 rows regardless of the requested number.
+  // Keep the raw offset, even when a host requests fewer than 30 tracks.
+  for (let page = 0; page < 3; page++) {
+    const data = await singerSongs(mid, offset);
+    const rows = data.songList.slice(0, Math.min(limit - tracks.length, 5000 - offset));
+    total = Number(data.totalNum) || 0;
+    const part = toTracks(rows.map(row => row?.songInfo));
+    if (!part.length && (rows.length || offset < total)) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌手作品不完整");
+    tracks.push(...part);
+    offset += rows.length;
+    more = offset < total && offset < 5000;
+    if (!more || tracks.length >= limit) break;
+  }
+  const name = tracks.flatMap(t => t.artists).find(a => a.id === mid)?.name;
+  const result = cursor ? { tracks } : { id, title: name ? name + " · 全部歌曲" : "全部歌曲", trackCount: total, tracks };
+  if (more) result.nextCursor = String(offset);
+  return result;
+}
+
 function toTracks(items, keepRepeats = false) {
   const seen = new Set();
   const tracks = [];
@@ -629,13 +764,9 @@ function toTracks(items, keepRepeats = false) {
     const title = String(item.name || item.title || "").trim();
     if (!validMID(mid) || !title || (!keepRepeats && seen.has(mid))) continue;
     seen.add(mid);
-    const artists = Array.isArray(item.singer)
-      ? item.singer
-          .map((s) => ({ name: String((s && s.name) || "").trim() }))
-          .filter((a) => a.name)
-      : [];
+    const artists = artistRefs(item.singer);
     const albumName = item.album && item.album.name ? String(item.album.name).trim() : "";
-    const albumPMID = item.album && item.album.pmid ? String(item.album.pmid).trim() : "";
+    const albumPMID = item.album?.pmid || item.album?.mid;
     const durSec = Number(item.interval) || 0;
     const track = {
       id: mid,
@@ -644,9 +775,10 @@ function toTracks(items, keepRepeats = false) {
       durationMs: durSec > 0 ? Math.round(durSec * 1000) : 0,
       artwork: artworkForAlbumPMID(albumPMID),
     };
+    if (typeof item.isrc === "string" && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(item.isrc)) track.isrc = item.isrc.toUpperCase();
     if (releaseYear(item.time_public)) track.releaseYear = releaseYear(item.time_public);
     if (albumName) {
-      track.album = { name: albumName };
+      track.album = validMID(item.album.mid) ? { id: item.album.mid, name: albumName } : { name: albumName };
     }
     tracks.push(track);
   }
@@ -741,7 +873,8 @@ async function resolveOnce(mid, filename, session) {
   const detail = data && data.req_0 && data.req_0.data && data.req_0.data.track_info;
   const vkeyData = data && data.req_1 && data.req_1.data;
   const infoList = vkeyData && Array.isArray(vkeyData.midurlinfo) ? vkeyData.midurlinfo : [];
-  const info = infoList[0] || {};
+  if (detail?.mid && detail.mid !== mid) throw sourceError("INVALID_RESPONSE", "QQ 音乐播放曲目不匹配");
+  const info = infoList.find(row => row?.songmid === mid) || infoList[0] || {};
   const url = isTrial(info) || (info.songmid && info.songmid !== mid) ? "" : buildAudioURL(vkeyData && vkeyData.sip, info.purl);
   return {
     url,
@@ -843,6 +976,8 @@ export default function activate(api) {
     library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist(), likedPage },
     home,
     radio,
+    album: openAlbum,
+    artist: openArtist,
     playlist: openPlaylist,
     playlistPage,
     comments,
@@ -868,7 +1003,7 @@ export default function activate(api) {
       // QQ search can be unavailable even when its lyrics endpoint works.
       // Bound the index to 256 slots and verify the full recording on a hit.
       const fingerprint = api.crypto.sha256(JSON.stringify([
-        track && track.id, q.title, q.artist, q.album, q.durationMs,
+        "recording-v2", track && track.id, q.title, q.artist, q.album, q.durationMs,
         ...(q.parsedTitle ? [q.rankSongs ? "ranked" : "parsed"] : []),
       ]));
       const slot = "lyrics-mid-" + fingerprint.slice(0, 2);
@@ -878,14 +1013,14 @@ export default function activate(api) {
         if (lyrics) return lyrics;
       }
       const songs = await searchQQMusic(keyword);
-      let selected = songs[0];
+      let selected;
       if (q.rankSongs) {
         selected = songs[q.rankSongs(songs)[0]];
         if (!selected && q.artist) {
           const more = await searchQQMusic(q.title);
           selected = more[q.rankSongs(more)[0]];
         }
-      } else if (q.parsedTitle) {
+      } else {
         const key = text => String(text || "").toLowerCase().replace(/[\s《》「」!！,.，。?？'’]+/g, "");
         const matches = songs.filter(song => key(song.title) === key(q.title) &&
           (!q.artist || song.artists.some(a => key(a.name) === key(q.artist))) &&

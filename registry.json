@@ -54,9 +54,9 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.6.0",
+      "version": "1.7.0",
       "author": "Shizuku11451",
-      "description": "接入 QQ 音乐猜你喜欢、相似歌曲漫游、扫码登录、分段加载自建歌单、“我喜欢”分页、搜索、音频播放、歌词与歌曲评论。",
+      "description": "接入 QQ 音乐搜索、专辑、歌手全部作品、猜你喜欢、相似歌曲、扫码登录、歌单与收藏分页、播放、歌词和评论。",
       "source": "qqmusic",
       "icon": "icon.jpg",
       "path": "plugins/qqmusic",
@@ -66,8 +66,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "2947ac9cf36cdb8a9604c288c073aac1e125faaa6bbd8c69b0028918dd6f26e4",
-        "index.js": "e5d87bc335661b6803461d74dfd175553d61b14236d2413f23e28089dc9c77ba",
+        "plugin.json": "b955d133246e18dd5df302d231144a478d8f0a086b6d9027cd5a21a6cbc176e4",
+        "index.js": "992e0e51491d24b4f957d850bcb4f68e44a853c04d2dc6a8c01f67993a120ddd",
         "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [
