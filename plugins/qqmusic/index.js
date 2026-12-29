@@ -248,6 +248,7 @@ async function pollQR(key, crypto) {
       if (pendingKey !== key) return { status: "expired" };
       pendingKey = undefined;
       clearLiked();
+      clearPlaylists();
       await storage.set("session", JSON.stringify(session));
       return { status: "signedIn" };
     }
@@ -367,6 +368,54 @@ async function likedPage({ limit, cursor }) {
     likedRevision++;
   }
   return more ? { tracks, nextCursor: `${likedRevision}:${next}` } : { tracks };
+}
+
+// Keep the verified target from the first page. Each read belongs to a
+// specific playlist and login; the cursor contains only a serial and offset.
+const playlistTargets = new Map();
+let playlistSerial = 0;
+let playlistSession = 0;
+
+function clearPlaylists() {
+  playlistTargets.clear();
+  playlistSession++;
+}
+
+async function playlistPage(id, { limit, cursor }) {
+  const revision = playlistSession;
+  const session = await currentSession();
+  if (!session) throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
+  let list, target, serial, offset = 0;
+  if (cursor === undefined) {
+    ({ list, target } = await playlistTarget(session, id));
+    serial = ++playlistSerial;
+  } else {
+    const match = /^(\d+):([1-9]\d*)$/.exec(cursor);
+    serial = match && Number(match[1]);
+    const saved = playlistTargets.get(serial);
+    if (!saved || saved.id !== id || saved.uin !== session.uin || Number(match[2]) >= 5000) {
+      throw sourceError("UNAVAILABLE", "请刷新歌单");
+    }
+    target = saved.target;
+    offset = Number(match[2]);
+  }
+  if (revision !== playlistSession) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  const size = Math.min(limit, 100, 5000 - offset);
+  const data = await playlistRows(session, target, offset, size);
+  if (revision !== playlistSession) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  const rows = data.songlist;
+  if (!Array.isArray(rows) || rows.length > size) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页异常");
+  const tracks = toTracks(rows, true);
+  const next = offset + rows.length;
+  const total = Number(data.total_song_num) || 0;
+  const more = Number(data.hasmore) || next < total;
+  if ((more || rows.length) && !tracks.length) throw sourceError("INVALID_RESPONSE", "QQ 音乐歌单分页异常");
+  if (list && total) list.trackCount = total;
+  if (!more) return { ...list, tracks };
+  playlistTargets.delete(serial);
+  playlistTargets.set(serial, { id, target, uin: session.uin });
+  if (playlistTargets.size > 8) playlistTargets.delete(playlistTargets.keys().next().value);
+  return { ...list, tracks, nextCursor: `${serial}:${next}` };
 }
 
 async function openPlaylist(id) {
@@ -543,14 +592,14 @@ async function searchQQMusic(query, options) {
   return more && tracks.length ? { tracks, nextCursor: String(page + 1) } : { tracks };
 }
 
-function toTracks(items) {
+function toTracks(items, keepRepeats = false) {
   const seen = new Set();
   const tracks = [];
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
     const mid = String(item.mid || "").trim();
     const title = String(item.name || item.title || "").trim();
-    if (!validMID(mid) || !title || seen.has(mid)) continue;
+    if (!validMID(mid) || !title || (!keepRepeats && seen.has(mid))) continue;
     seen.add(mid);
     const artists = Array.isArray(item.singer)
       ? item.singer
@@ -738,6 +787,7 @@ async function fetchLyricsByMID(mid) {
 export default function activate(api) {
   storage = api.storage;
   clearLiked();
+  clearPlaylists();
   const offSource = api.sources.register({
     id: "qqmusic",
     name: "QQ 音乐",
@@ -748,12 +798,14 @@ export default function activate(api) {
       signOut: () => {
         pendingKey = undefined;
         clearLiked();
+        clearPlaylists();
         return storage.delete("session");
       },
       qr: { start: startQR, poll: (key) => pollQR(key, api.crypto) },
     },
     library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist(), likedPage },
     playlist: openPlaylist,
+    playlistPage,
     comments,
     search: searchQQMusic,
     metadataBatch,
@@ -820,6 +872,7 @@ export default function activate(api) {
   return () => {
     offLyricsProvider();
     clearLiked();
+    clearPlaylists();
     offSource();
   };
 }

@@ -398,3 +398,41 @@ test("QQ likes advance by raw rows, reuse the playlist and isolate failed refres
   await auth.signOut();
   await assert.rejects(library.likedPage({ limit: 2, cursor: first.nextCursor }), { code: "AUTH_REQUIRED" });
 });
+
+test("QQ playlist pages preserve repeats, use the raw offset and pin the verified owner", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", JSON.stringify({ uin: "42", key: "sample" }));
+  t.after(activate(api));
+  const { playlistPage } = registered.sources[0];
+  const offsets = [];
+  let lists = 0;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req } = JSON.parse(init.body);
+    const reply = data => Response.json({ code: 0, req: { code: 0, data } });
+    if (req.method === "GetPlaylistByUin") {
+      lists++;
+      return reply({ v_playlist: [{ tid: 9, dirId: 8, dirName: "List" }] });
+    }
+    assert.equal(req.param.disstid, 9);
+    assert.equal(req.param.dirid, 8);
+    assert.equal(req.param.song_num, 3);
+    offsets.push(req.param.song_begin);
+    const row = { mid: "00000000000001", name: "Repeat" };
+    if (!req.param.song_begin) return reply({ total_song_num: 4, songlist: [row, {}, row] });
+    if (offsets.length === 2) return reply({ hasmore: 1, songlist: [] });
+    return reply({ total_song_num: 4, songlist: [row] });
+  });
+  const first = await playlistPage("list.42.9", { limit: 3 });
+  assert.equal(first.trackCount, 4);
+  assert.equal(first.tracks.length, 2);
+  const next = { limit: 3, cursor: first.nextCursor };
+  await assert.rejects(playlistPage("list.42.8", next), { code: "UNAVAILABLE" });
+  await assert.rejects(playlistPage("list.42.9", next), { code: "INVALID_RESPONSE" });
+  const last = await playlistPage("list.42.9", next);
+  assert.equal(last.tracks.length, 1);
+  assert.equal(last.nextCursor, undefined);
+  api.storage.set("session", JSON.stringify({ uin: "43", key: "other" }));
+  await assert.rejects(playlistPage("list.42.9", next), { code: "UNAVAILABLE" });
+  assert.deepEqual(offsets, [0, 3, 3]);
+  assert.equal(lists, 1);
+});

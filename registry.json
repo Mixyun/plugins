@@ -54,9 +54,9 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "author": "Shizuku11451",
-      "description": "接入 QQ 音乐扫码登录、自建歌单、“我喜欢”分页、搜索、音频播放、歌词与歌曲评论。",
+      "description": "接入 QQ 音乐扫码登录、分段加载自建歌单、“我喜欢”分页、搜索、音频播放、歌词与歌曲评论。",
       "source": "qqmusic",
       "icon": "icon.jpg",
       "path": "plugins/qqmusic",
@@ -66,8 +66,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "eaf7cd2b5e82782492b9d195d1d8dc9a02f7a913bc96798c755bde2ebe652eb7",
-        "index.js": "7d4ab77ddb704b348aacd9dd783721a72659e8355959e2e7721b523c94e4b657",
+        "plugin.json": "38f00cf2975bca61d7a5ed9934ed94015f981b55b03bbc68befd302b0e3335dc",
+        "index.js": "674d9c7fb74d37ce04d8ef0f2be7d95047f76f7b00d88641ed7c00bff6733f4b",
         "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [
@@ -106,9 +106,9 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.6.0",
+      "version": "1.7.0",
       "author": "Shizuku11451",
-      "description": "接入网易云音乐搜索、音质解析、歌词、歌曲评论、专辑歌单、漫游、扫码登录、收藏分页与单曲收藏确认。",
+      "description": "接入网易云音乐搜索、音质解析、歌词、歌曲评论、专辑与分段加载歌单、漫游、扫码登录、收藏分页与单曲收藏确认。",
       "source": "netease",
       "icon": "icon.png",
       "path": "plugins/netease",
@@ -118,8 +118,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "c235e9abb5b8d2e1b648ca6da2058da91c84b75a0df0ef05f56ef22167fb4573",
-        "index.js": "eb432dd3446d7e732603753b808896e48b147333579561b5dfc06d2794af9031",
+        "plugin.json": "f873056657e1ea01296f4958f0c9abca1aae0236f6692996cd8e0b2a6be42282",
+        "index.js": "6965d7a6d51020e90dec10175f1e1c60bf986e946751992b47672f568bb9d0e1",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [

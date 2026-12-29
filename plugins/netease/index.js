@@ -64,6 +64,7 @@ async function signIn(musicU) {
   sessionCache = musicU;
   dailyPlaylist = null;
   clearLiked();
+  clearPlaylists();
 }
 
 async function signOut() {
@@ -71,6 +72,7 @@ async function signOut() {
   sessionCache = "";
   dailyPlaylist = null;
   clearLiked();
+  clearPlaylists();
 }
 
 function aesCBC(text, key) {
@@ -427,6 +429,77 @@ async function openArtist(id) {
     }
   } catch {}
   return a;
+}
+
+// Each open playlist has its own ID order. Keep a small number of recent
+// snapshots for retries and overlapping reads; never retain credentials.
+const playlistSnapshots = new Map();
+let playlistSerial = 0;
+let playlistSession = 0;
+
+function clearPlaylists() {
+  playlistSnapshots.clear();
+  playlistSession++;
+}
+
+async function playlistPage(id, { limit, cursor }) {
+  const revision = playlistSession;
+  const pinned = await session();
+  let header, snapshot, serial, offset = 0;
+  let embedded = [];
+  if (cursor === undefined) {
+    if (id.startsWith("daily-")) {
+      const daily = await openPlaylist(id);
+      header = { ...daily, tracks: [] };
+      snapshot = { id, rows: daily.tracks.slice(0, 5000) };
+    } else {
+      if (!validSongID(id)) throw sourceError("NOT_FOUND", "无效的网易云歌单 ID");
+      const path = "/v6/playlist/detail";
+      const { json } = await postWeapi(path, { id, n: limit, s: 0 }, { pinned });
+      const { playlist } = checkCode(json, path);
+      header = toPlaylist(playlist);
+      if (!header || header.id !== id) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单不匹配");
+      const ids = playlist.trackIds?.slice(0, 5000).map(row => row?.id);
+      if (ids?.length) {
+        if (!ids.every(validSongID)) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单歌曲 ID 异常");
+        snapshot = { id, ids };
+        embedded = toTracks(playlist.tracks || []);
+      } else {
+        const rows = toTracks(playlist.tracks || []);
+        if (header.trackCount > rows.length) throw sourceError("INVALID_RESPONSE", "网易云音乐歌单不完整");
+        snapshot = { id, rows: rows.slice(0, 5000) };
+      }
+    }
+    serial = ++playlistSerial;
+  } else {
+    const match = /^(\d+):([1-9]\d*)$/.exec(cursor);
+    serial = match && Number(match[1]);
+    snapshot = playlistSnapshots.get(serial);
+    if (!snapshot || snapshot.id !== id) throw sourceError("UNAVAILABLE", "请刷新歌单");
+    offset = Number(match[2]);
+  }
+  const count = (snapshot.ids || snapshot.rows).length;
+  if (offset && offset >= count) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  if (revision !== playlistSession || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  const next = Math.min(offset + limit, count);
+  let tracks;
+  if (snapshot.ids) {
+    const ids = snapshot.ids.slice(offset, next);
+    const byID = new Map(embedded.filter(t => t.title).map(t => [t.id, t]));
+    const missing = ids.filter(id => !byID.has(String(id)));
+    for (const t of await songDetails(missing, false, pinned)) byID.set(t.id, t);
+    tracks = ids.map(id => byID.get(String(id))).filter(Boolean);
+    if (!tracks.length) throw sourceError("INVALID_RESPONSE", "网易云音乐未返回歌单歌曲");
+  } else {
+    tracks = snapshot.rows.slice(offset, next);
+  }
+  if (revision !== playlistSession || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "请刷新歌单");
+  if (header) header.trackCount = Math.max(header.trackCount, count);
+  if (next >= count) return { ...header, tracks };
+  playlistSnapshots.delete(serial);
+  playlistSnapshots.set(serial, snapshot);
+  if (playlistSnapshots.size > 8) playlistSnapshots.delete(playlistSnapshots.keys().next().value);
+  return { ...header, tracks, nextCursor: `${serial}:${next}` };
 }
 
 async function openPlaylist(id) {
@@ -1050,6 +1123,7 @@ export default function activate(pluginAPI) {
   sessionCache = undefined;
   dailyPlaylist = null;
   clearLiked();
+  clearPlaylists();
   const offSource = api.sources.register({
     id: "netease",
     name: "网易云音乐",
@@ -1066,6 +1140,7 @@ export default function activate(pluginAPI) {
     album: openAlbum,
     artist: openArtist,
     playlist: openPlaylist,
+    playlistPage,
     async radio(track) {
       return similar(nativeID(track));
     },
@@ -1095,6 +1170,7 @@ export default function activate(pluginAPI) {
   });
   return () => {
     clearLiked();
+    clearPlaylists();
     offSource();
     offLyricsProvider();
   };
