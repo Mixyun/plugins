@@ -370,3 +370,91 @@ test("DASH keeps the requested bitrate when the CDN labels MP4 audio as video", 
   header = new Uint8Array(32);
   assert.equal((await source.resolve(track)).url, low);
 });
+
+test("Bilibili favorites load immediately, preserve carryover on retry and invalidate continuations", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", "sample");
+  t.after(activate(api));
+  const { playlistPage, auth } = registered.sources[0];
+  let failed = false;
+  const pages = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/nav")) return Response.json({ code: 0, data: { isLogin: true, mid: 42 } });
+    const page = Number(new URL(url).searchParams.get("pn"));
+    pages.push(page);
+    if (page === 2 && !failed) { failed = true; return Response.json({ code: -412 }); }
+    const ids = page === 1 ? [1, 2, 3] : [3, 4, 5];
+    return Response.json({ code: 0, data: { info: { id: 8, title: "Folder", upper: { mid: 42 } }, has_more: page === 1,
+      medias: ids.map(i => ({ type: 2, bvid: "BV" + String(i).repeat(10), title: String(i) })) } });
+  });
+  const id = "fav.42.8";
+  const first = await playlistPage(id, { limit: 2 });
+  assert.deepEqual(pages, [1]);
+  const next = { limit: 2, cursor: first.nextCursor };
+  await assert.rejects(playlistPage("fav.42.9", next), { code: "UNAVAILABLE" });
+  await assert.rejects(playlistPage(id, next), { code: "RATE_LIMITED" });
+  const second = await playlistPage(id, next);
+  const third = await playlistPage(id, { limit: 2, cursor: second.nextCursor });
+  assert.deepEqual([...first.tracks, ...second.tracks, ...third.tracks].map(row => row.title), ["1", "2", "3", "4", "5"]);
+  assert.deepEqual(pages, [1, 2, 2]);
+  assert.equal(third.nextCursor, undefined);
+  await auth.signOut();
+  await assert.rejects(playlistPage(id, next), { code: "UNAVAILABLE" });
+});
+
+test("Bilibili distinguishes seasons and parts, reuses detail across pages and verifies video comments", async t => {
+  const { api, registered } = makeMockAPI();
+  api.sources.searchPlaylists = true;
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const bvid = "BV1xx411c7mD";
+  let views = 0, empty = false;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.headers.Cookie, undefined);
+    if (url.includes("/view?")) {
+      views++;
+      const pages = [1, 2].map(cid => ({ cid, part: "Part " + cid, duration: 210 }));
+      const episodes = [bvid, "BV19P4y1P75w"].map((bv, i) => ({ bvid: bv, cid: i + 1, title: "Film " + i }));
+      return Response.json({ code: 0, data: { bvid, aid: 71, pages, stat: { reply: 2 }, ugc_season: { title: "Season", sections: [{ episodes }] } } });
+    }
+    const params = new URL(url).searchParams;
+    assert.equal(params.get("oid"), "71");
+    if (empty) return Response.json({ code: 0, data: { page: { size: 0, num: 0 }, replies: null } });
+    return Response.json({ code: 0, data: { page: { num: 1, count: 2 }, replies: [
+      { rpid_str: "999999999999999999", oid: 71, member: { uname: "A", mid: 8 }, ctime: 100, content: { message: "One" } },
+    ] } });
+  });
+  const result = await source.search(bvid);
+  assert.deepEqual(result.playlists.map(p => p.id), ["parts." + bvid, "season." + bvid]);
+  const first = await source.playlistPage(result.playlists[1].id, { limit: 1 });
+  const last = await source.playlistPage(first.id, { limit: 1, cursor: first.nextCursor });
+  assert.equal(last.tracks[0].id, "BV19P4y1P75w.2");
+  assert.equal(views, 2);
+  await assert.rejects(source.comments(bvid + ".10", { limit: 1 }), { code: "INVALID_RESPONSE" });
+  const page = await source.comments(bvid + ".2", { limit: 1 });
+  assert.deepEqual(page, { items: [{ id: "999999999999999999", author: "A", text: "One", likes: 0, timeMs: 100000 }], nextCursor: "2" });
+  empty = true;
+  await assert.rejects(source.comments(bvid, { limit: 20 }), { code: "AUTH_REQUIRED" });
+});
+
+test("Bilibili search advances by video page, stops probing on throttle and avoids unrelated recommendations", async t => {
+  const { api, registered } = makeMockAPI();
+  api.sources.searchPlaylists = true;
+  t.after(activate(api));
+  const source = registered.sources[0];
+  let probes = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.includes("/pagelist")) { probes++; return Response.json({ code: -352 }); }
+    const page = Number(new URL(url).searchParams.get("page"));
+    const data = Array.from({ length: 6 }, (_, i) => ({ bvid: "BV" + String(page * 10 + i).padStart(10, "0"), title: "Track" }));
+    return Response.json({ code: 0, data: { page, numPages: 2, result: [{ result_type: "video", data }] } });
+  });
+  const first = await source.search("Demo", { limit: 20 });
+  assert.equal(first.nextCursor, "2");
+  assert.equal(first.tracks.length, 6);
+  assert.equal(probes, 4);
+  const next = await source.search("Demo", { limit: 20, cursor: first.nextCursor });
+  assert.equal(next.nextCursor, undefined);
+  assert.notEqual(first.tracks[0].id, next.tracks[0].id);
+  await assert.rejects(source.search("Demo", { limit: 20, cursor: "0" }), { code: "INVALID_RESPONSE" });
+});
