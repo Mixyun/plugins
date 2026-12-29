@@ -748,3 +748,39 @@ test("NetEase likes keep ID order, fetch details on demand and survive a failed 
   await auth.signOut();
   await assert.rejects(library.likedPage({ limit: 2, cursor: first.nextCursor }), { code: "AUTH_REQUIRED" });
 });
+
+test("NetEase playlist pages reuse embedded rows, preserve repeats and isolate concurrent opens", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { playlistPage, auth } = registered.sources[0];
+  let headers = 0, details = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (new URL(url).pathname === "/weapi/v6/playlist/detail") {
+      headers++;
+      return jsonResponse({ code: 200, playlist: {
+        id: 71, name: "Playlist", trackIds: [2, 1, 2, 4].map(id => ({ id })),
+        tracks: [1, 2].map(id => ({ id, name: "Track " + id })),
+      } });
+    }
+    assert.equal(new URL(url).pathname, "/weapi/v3/song/detail");
+    details++;
+    if (details === 1) return jsonResponse({ code: 429 });
+    return jsonResponse({ code: 200, songs: [4, 2].map(id => ({ id, name: "Track " + id })) });
+  });
+  const a = await playlistPage("71", { limit: 2 });
+  const b = await playlistPage("71", { limit: 2 });
+  assert.equal(a.trackCount, 4);
+  assert.deepEqual(a.tracks.map(t => t.id), ["2", "1"]);
+  assert.notEqual(a.nextCursor, b.nextCursor);
+  assert.equal(details, 0);
+  const next = { limit: 2, cursor: a.nextCursor };
+  await assert.rejects(playlistPage("72", next), { code: "UNAVAILABLE" });
+  await assert.rejects(playlistPage("71", next), { code: "RATE_LIMITED" });
+  const last = await playlistPage("71", next);
+  assert.deepEqual(last.tracks.map(t => t.id), ["2", "4"]);
+  assert.equal(last.nextCursor, undefined);
+  assert.equal(headers, 2);
+  assert.equal(details, 2);
+  await auth.signOut();
+  await assert.rejects(playlistPage("71", next), { code: "UNAVAILABLE" });
+});
