@@ -280,3 +280,23 @@ test("qqmusic reports gateway and account errors separately", async t => {
   response = { ok: true, json: async () => ({ code: 0, req: { code: 0 } }) };
   assert.deepEqual(await source.search("test"), []);
 });
+
+test("QQ Music continues by page number with a fixed request size", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const source = registered.sources[0];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { query, page_num, num_per_page } = JSON.parse(init.body).req.param;
+    requests.push([query, page_num, num_per_page]);
+    const items = Array.from({ length: page_num === 1 ? 2 : 1 }, (_, i) => ({ mid: String(10 * page_num + i).padStart(14, "0"), name: "Song" }));
+    return { ok: true, json: async () => ({ code: 0, req: { code: 0, data: { body: { item_song: items } } } }) };
+  });
+  const first = await source.search("test", { limit: 2 });
+  assert.equal(first.nextCursor, "2");
+  const last = await source.search("test", { limit: 2, cursor: first.nextCursor });
+  assert.equal(last.tracks.length, 1);
+  assert.equal(last.nextCursor, undefined);
+  await assert.rejects(source.search("test", { cursor: "oops" }), { code: "INVALID_RESPONSE" });
+  assert.deepEqual(requests, [["test", 1, 2], ["test", 2, 2]]);
+});

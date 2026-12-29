@@ -410,7 +410,12 @@ async function metadataBatch(ids) {
   return rows;
 }
 
-async function searchQQMusic(query) {
+async function searchQQMusic(query, options) {
+  const limit = Math.min(options?.limit ?? 25, 25);
+  const page = Number(options?.cursor ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1) {
+    throw sourceError("INVALID_RESPONSE", "QQ 音乐搜索分页参数异常");
+  }
   const q = String(query || "").trim();
   if (!q) return [];
   const data = await postGateway({
@@ -420,8 +425,8 @@ async function searchQQMusic(query) {
       method: "DoSearchForQQMusicMobile",
       param: {
         query: q,
-        num_per_page: 25,
-        page_num: 1,
+        num_per_page: limit,
+        page_num: page,
         search_type: 0,
       },
     },
@@ -436,7 +441,11 @@ async function searchQQMusic(query) {
     data.req.data && data.req.data.body && Array.isArray(data.req.data.body.item_song)
       ? data.req.data.body.item_song
       : [];
-  return toTracks(items);
+  const tracks = toTracks(items);
+  if (!options) return tracks;
+  const total = data.req.data?.meta?.sum;
+  const more = total != null ? page * limit < Number(total) : items.length === limit;
+  return more && tracks.length ? { tracks, nextCursor: String(page + 1) } : { tracks };
 }
 
 function toTracks(items) {
