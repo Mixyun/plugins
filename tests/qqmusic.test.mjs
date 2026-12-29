@@ -356,3 +356,45 @@ test("QQ Music continues by page number when public comments omit the sequence",
   assert.equal(second.nextCursor, undefined);
   await assert.rejects(comments(mid, { limit: 20, cursor: "bad" }), { code: "INVALID_RESPONSE" });
 });
+
+test("QQ likes advance by raw rows, reuse the playlist and isolate failed refresh and sign-out", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", JSON.stringify({ uin: "42", key: "sample" }));
+  t.after(activate(api));
+  const { library, auth } = registered.sources[0];
+  let lists = 0, fail = false;
+  const offsets = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { req, comm } = JSON.parse(init.body);
+    assert.equal(comm.authst, "sample");
+    const reply = data => Response.json({ code: 0, req: { code: 0, data } });
+    if (req.method === "GetPlaylistByUin") {
+      lists++;
+      return reply({ v_playlist: [{ tid: 9, dirId: 201, dirName: "Liked" }] });
+    }
+    assert.equal(req.method, "CgiGetDiss");
+    assert.equal(req.param.disstid, 9);
+    assert.equal(req.param.song_num, 2);
+    offsets.push(req.param.song_begin);
+    if (fail) return reply({ hasmore: 1, songlist: [] });
+    const songlist = req.param.song_begin ? [{ mid: "00000000000002", name: "Second" }]
+      : [{ mid: "00000000000001", name: "First" }, { mid: "bad", name: "Bad" }];
+    return reply({ total_song_num: 3, songlist });
+  });
+  const first = await library.likedPage({ limit: 2 });
+  assert.deepEqual(first.tracks.map(t => t.title), ["First"]);
+  assert.match(first.nextCursor, /^\d+:2$/);
+  assert.deepEqual(offsets, [0]);
+  fail = true;
+  await assert.rejects(library.likedPage({ limit: 2 }), { code: "INVALID_RESPONSE" });
+  fail = false;
+  const second = await library.likedPage({ limit: 2, cursor: first.nextCursor });
+  assert.deepEqual(second.tracks.map(t => t.title), ["Second"]);
+  assert.equal(second.nextCursor, undefined);
+  assert.equal(lists, 2);
+  assert.deepEqual(offsets, [0, 0, 2]);
+  api.storage.set("session", JSON.stringify({ uin: "43", key: "other" }));
+  await assert.rejects(library.likedPage({ limit: 2, cursor: first.nextCursor }), { code: "UNAVAILABLE" });
+  await auth.signOut();
+  await assert.rejects(library.likedPage({ limit: 2, cursor: first.nextCursor }), { code: "AUTH_REQUIRED" });
+});

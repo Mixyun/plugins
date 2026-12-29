@@ -247,6 +247,7 @@ async function pollQR(key, crypto) {
       const session = await exchange(match[2], state);
       if (pendingKey !== key) return { status: "expired" };
       pendingKey = undefined;
+      clearLiked();
       await storage.set("session", JSON.stringify(session));
       return { status: "signedIn" };
     }
@@ -310,23 +311,75 @@ async function playlists(session) {
   return lists;
 }
 
-async function openPlaylist(id) {
-  const session = await currentSession();
-  if (!session) {
-    if (id === undefined) return [];
-    throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
-  }
+async function playlistTarget(session, id) {
   const lists = await playlists(session);
   const liked = id === undefined;
   const list = lists.find((entry) => liked ? entry.dirid === 201 : entry.id === id);
   if (!list && !(liked && session.euin)) throw sourceError("NOT_FOUND", "QQ 音乐当前账号找不到该歌单");
   const target = list ? { disstid: Number(list.id.split(".")[2]), dirid: list.dirid }
     : { disstid: 0, dirid: 201, enc_host_uin: session.euin };
+  return { list, target };
+}
+
+function playlistRows(session, target, offset, size) {
+  return gatewayRequest("music.srfDissInfo.DissInfo", "CgiGetDiss", {
+    ...target, song_begin: offset, song_num: size, tag: true, userinfo: true, orderlist: true,
+  }, session);
+}
+
+// One on-demand view reuses the target resolved for this login. Credentials
+// stay in the existing session store and are never part of the cursor.
+let likedTarget;
+let likedRevision = 0;
+
+function clearLiked() {
+  likedTarget = undefined;
+  likedRevision++;
+}
+
+async function likedPage({ limit, cursor }) {
+  const session = await currentSession();
+  if (!session) throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
+  const revision = likedRevision;
+  let target, offset = 0;
+  if (cursor === undefined) {
+    ({ target } = await playlistTarget(session));
+    if (revision !== likedRevision) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+  } else {
+    const match = /^(\d+):([1-9]\d*)$/.exec(cursor);
+    if (!match || !likedTarget || likedTarget.uin !== session.uin || Number(match[1]) !== revision || Number(match[2]) >= 5000) {
+      throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+    }
+    target = likedTarget.target;
+    offset = Number(match[2]);
+  }
+  const size = Math.min(100, limit, 5000 - offset);
+  const data = await playlistRows(session, target, offset, size);
+  if (revision !== likedRevision) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+  const rows = data.songlist;
+  if (!Array.isArray(rows) || rows.length > size) throw sourceError("INVALID_RESPONSE", "QQ 音乐收藏分页异常");
+  const tracks = toTracks(rows);
+  const next = offset + rows.length;
+  const more = next < 5000 && (Number(data.hasmore) || next < Number(data.total_song_num));
+  if ((more || rows.length) && !tracks.length) throw sourceError("INVALID_RESPONSE", "QQ 音乐收藏分页异常");
+  if (cursor === undefined) {
+    likedTarget = more ? { target, uin: session.uin } : undefined;
+    likedRevision++;
+  }
+  return more ? { tracks, nextCursor: `${likedRevision}:${next}` } : { tracks };
+}
+
+async function openPlaylist(id) {
+  const session = await currentSession();
+  if (!session) {
+    if (id === undefined) return [];
+    throw sourceError("AUTH_REQUIRED", "请先登录 QQ 音乐");
+  }
+  const { list, target } = await playlistTarget(session, id);
+  const liked = id === undefined;
   const songs = [];
   while (songs.length < 5000) {
-    const data = await gatewayRequest("music.srfDissInfo.DissInfo", "CgiGetDiss", {
-      ...target, song_begin: songs.length, song_num: 100, tag: true, userinfo: true, orderlist: true,
-    }, session);
+    const data = await playlistRows(session, target, songs.length, 100);
     const page = data.songlist || [];
     if (songs.length + page.length > 5000) break;
     songs.push(...page);
@@ -684,6 +737,7 @@ async function fetchLyricsByMID(mid) {
 
 export default function activate(api) {
   storage = api.storage;
+  clearLiked();
   const offSource = api.sources.register({
     id: "qqmusic",
     name: "QQ 音乐",
@@ -693,11 +747,12 @@ export default function activate(api) {
       status: async () => profile(await currentSession()),
       signOut: () => {
         pendingKey = undefined;
+        clearLiked();
         return storage.delete("session");
       },
       qr: { start: startQR, poll: (key) => pollQR(key, api.crypto) },
     },
-    library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist() },
+    library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist(), likedPage },
     playlist: openPlaylist,
     comments,
     search: searchQQMusic,
@@ -764,6 +819,7 @@ export default function activate(api) {
 
   return () => {
     offLyricsProvider();
+    clearLiked();
     offSource();
   };
 }
