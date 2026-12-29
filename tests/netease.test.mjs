@@ -709,3 +709,42 @@ test("NetEase pages public song comments without sending the saved session", asy
   await assert.rejects(comments("../123", { limit: 20 }), { code: "NOT_FOUND" });
   assert.equal(calls, 2);
 });
+
+test("NetEase likes keep ID order, fetch details on demand and survive a failed refresh", async t => {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "test-login");
+  t.after(activate(api));
+  const { library, auth } = registered.sources[0];
+  let lists = 0, details = 0, fail = false;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.match(init.headers.Cookie, /MUSIC_U=test-login/);
+    switch (new URL(url).pathname) {
+      case "/weapi/w/nuser/account/get": return jsonResponse({ code: 200, profile: { userId: 71 } });
+      case "/weapi/user/playlist": return jsonResponse({ code: 200, playlist: [{ id: 9, creator: { userId: 71 } }] });
+      case "/weapi/v6/playlist/detail":
+        lists++;
+        return jsonResponse({ code: 200, playlist: { id: 9, trackIds: [4, 2, 7].map(id => ({ id })) } });
+      case "/weapi/v3/song/detail":
+        details++;
+        if (fail) return jsonResponse({ code: 429 });
+        return jsonResponse({ code: 200, songs: [2, 7, 4, 999].map(id => ({ id, name: "Track" })) });
+      default: assert.fail(url);
+    }
+  });
+  const first = await library.likedPage({ limit: 2 });
+  assert.deepEqual(first.tracks.map(t => t.id), ["4", "2"]);
+  assert.equal(details, 1);
+  assert.match(first.nextCursor, /^\d+:2$/);
+  fail = true;
+  await assert.rejects(library.likedPage({ limit: 2 }), { code: "RATE_LIMITED" });
+  fail = false;
+  const second = await library.likedPage({ limit: 2, cursor: first.nextCursor });
+  assert.deepEqual(second.tracks.map(t => t.id), ["7"]);
+  assert.equal(second.nextCursor, undefined);
+  assert.equal(lists, 2);
+  assert.equal(details, 3);
+  await library.likedPage({ limit: 2 });
+  await assert.rejects(library.likedPage({ limit: 2, cursor: first.nextCursor }), { code: "UNAVAILABLE" });
+  await auth.signOut();
+  await assert.rejects(library.likedPage({ limit: 2, cursor: first.nextCursor }), { code: "AUTH_REQUIRED" });
+});

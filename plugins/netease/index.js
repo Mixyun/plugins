@@ -63,12 +63,14 @@ async function signIn(musicU) {
   await api.storage.set("musicU", musicU);
   sessionCache = musicU;
   dailyPlaylist = null;
+  clearLiked();
 }
 
 async function signOut() {
   await api.storage.delete("musicU");
   sessionCache = "";
   dailyPlaylist = null;
+  clearLiked();
 }
 
 function aesCBC(text, key) {
@@ -297,12 +299,13 @@ function toPlaylist(p, userId = "") {
   return out;
 }
 
-async function songDetails(ids, roam = false) {
+async function songDetails(ids, roam = false, pinned) {
   const out = [];
   for (let start = 0; start < ids.length; start += 500) {
     const batch = ids.slice(start, start + 500);
     const c = JSON.stringify(batch.map((id) => ({ id: Number(id) })));
-    const r = await callWeapi("/v3/song/detail", { c });
+    const path = "/v3/song/detail";
+    const r = checkCode((await postWeapi(path, { c }, { pinned })).json, path);
     let songs = r.songs || [];
     if (roam) {
       const unavailable = new Set();
@@ -572,6 +575,7 @@ async function setLiked(id, liked, expectedAccount) {
   if (!me.signedIn || !me.id || me.id !== expectedAccount || sessionCache !== pinned) {
     throw new Error("网易云音乐账号已变更，请重新确认收藏操作");
   }
+  clearLiked();
   const path = "/radio/like";
   const { json, res } = await postWeapi(path, { trackId: id, like: liked, alg: "itembased", time: 3 }, { pinned });
   if (!res.ok) throw new Error("网易云音乐收藏请求失败 (HTTP " + res.status + ")");
@@ -601,15 +605,63 @@ function validSongID(value) {
   return Number.isSafeInteger(value) ? value > 0 : typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 }
 
-async function likedIDs() {
-  const me = await account();
+async function likedIDs(pinned) {
+  const read = async (path, params) => {
+    if (pinned !== undefined && pinned !== sessionCache) throw sourceError("AUTH_EXPIRED", "收藏账户已变更");
+    const { json } = await postWeapi(path, params, { pinned });
+    return checkCode(json, path);
+  };
+  const me = pinned === undefined ? await account() : await accountForSession(pinned);
+  if (pinned !== undefined && (!me.signedIn || !me.id)) throw sourceError("AUTH_EXPIRED", "请重新登录网易云音乐");
   if (!me.signedIn) return [];
-  const lists = await callWeapi("/user/playlist", { uid: me.id, limit: 100, offset: 0, includeVideo: true });
+  const lists = await read("/user/playlist", { uid: me.id, limit: 100, offset: 0, includeVideo: true });
   // NetEase lists its built-in liked playlist first among playlists the account owns.
-  const liked = (lists.playlist || []).find((p) => p.creator && String(p.creator.userId) === me.id);
+  if (!Array.isArray(lists.playlist)) throw sourceError("INVALID_RESPONSE", "网易云音乐收藏歌单异常");
+  const liked = lists.playlist.find((p) => p?.creator && String(p.creator.userId) === me.id);
   if (!liked) return [];
-  const detail = await callWeapi("/v6/playlist/detail", { id: liked.id, n: 0, s: 0 });
-  return ((detail.playlist && detail.playlist.trackIds) || []).map((t) => t.id);
+  const detail = await read("/v6/playlist/detail", { id: liked.id, n: 0, s: 0 });
+  if (!Array.isArray(detail.playlist?.trackIds)) throw sourceError("INVALID_RESPONSE", "网易云音乐收藏列表异常");
+  return detail.playlist.trackIds.map(t => t?.id).filter(validSongID);
+}
+
+// Keep only the ordered IDs of the current library in memory. The cursor
+// identifies a snapshot and offset; neither carries account credentials.
+let likedSnapshot;
+let likedRevision = 0;
+
+function clearLiked() {
+  likedSnapshot = undefined;
+  likedRevision++;
+}
+
+async function likedPage({ limit, cursor }) {
+  const pinned = await session();
+  if (!pinned) throw sourceError("AUTH_REQUIRED", "请先登录网易云音乐");
+  const revision = likedRevision;
+  let ids = likedSnapshot, offset = 0;
+  if (cursor === undefined) {
+    ids = (await likedIDs(pinned)).slice(0, 5000);
+    if (pinned !== sessionCache || revision !== likedRevision) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+  } else {
+    const match = /^(\d+):([1-9]\d*)$/.exec(cursor);
+    if (!match || !ids || Number(match[1]) !== revision || Number(match[2]) >= ids.length) {
+      throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+    }
+    offset = Number(match[2]);
+  }
+  const batch = ids.slice(offset, offset + limit);
+  const rows = await songDetails(batch, false, pinned);
+  if (revision !== likedRevision || pinned !== sessionCache) throw sourceError("UNAVAILABLE", "收藏已更新，请刷新");
+  const byID = new Map(rows.map(track => [track.id, track]));
+  const tracks = batch.map(id => byID.get(String(id))).filter(Boolean);
+  if (batch.length && !tracks.length) throw sourceError("INVALID_RESPONSE", "网易云音乐未返回收藏歌曲详情");
+  // A failed refresh must leave the previous continuation usable.
+  const next = offset + batch.length;
+  if (cursor === undefined) {
+    likedSnapshot = next < ids.length ? ids : undefined;
+    likedRevision++;
+  }
+  return next < ids.length ? { tracks, nextCursor: `${likedRevision}:${next}` } : { tracks };
 }
 
 async function likedSongs() {
@@ -997,6 +1049,7 @@ export default function activate(pluginAPI) {
   deviceId = randomDeviceId();
   sessionCache = undefined;
   dailyPlaylist = null;
+  clearLiked();
   const offSource = api.sources.register({
     id: "netease",
     name: "网易云音乐",
@@ -1018,7 +1071,7 @@ export default function activate(pluginAPI) {
     },
     suggestions,
     auth: { status: account, signOut, qr: { start: startQR, poll: pollQR } },
-    library: { playlists: personalPlaylists, liked: likedSongs, setLiked },
+    library: { playlists: personalPlaylists, liked: likedSongs, likedPage, setLiked },
     home,
     roamTags,
     roam,
@@ -1041,6 +1094,7 @@ export default function activate(pluginAPI) {
     },
   });
   return () => {
+    clearLiked();
     offSource();
     offLyricsProvider();
   };
