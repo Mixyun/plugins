@@ -687,3 +687,25 @@ test("NetEase advances by raw search rows and stops at songCount", async t => {
   assert.equal(last.nextCursor, undefined);
   await assert.rejects(source.search("test", { cursor: "-1" }), { code: "INVALID_RESPONSE" });
 });
+
+test("NetEase pages public song comments without sending the saved session", async t => {
+  const { api, registered, store } = makeMockAPI();
+  store.set("musicU", "private");
+  t.after(activate(api));
+  const { comments } = registered.sources[0];
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls++;
+    assert.equal(new URL(url).pathname, "/weapi/v1/resource/comments/R_SO_4_123");
+    assert.doesNotMatch(init.headers.Cookie, /MUSIC_U|private/);
+    return jsonResponse(calls === 1 ? { code: 200, more: true, comments: [
+      { commentId: "9876543210123456789", content: "Hello", user: { nickname: "A", userId: 9 }, time: 1700000000000, likedCount: 3 },
+      { commentId: 2, content: "" },
+    ] } : { code: 200, more: false, comments: [] });
+  });
+  const first = await comments("123", { limit: 20 });
+  assert.deepEqual(first, { items: [{ id: "9876543210123456789", author: "A", text: "Hello", timeMs: 1700000000000, likes: 3 }], nextCursor: "2" });
+  assert.deepEqual(await comments("123", { limit: 20, cursor: first.nextCursor }), { items: [] });
+  await assert.rejects(comments("../123", { limit: 20 }), { code: "NOT_FOUND" });
+  assert.equal(calls, 2);
+});

@@ -17,6 +17,7 @@
 | --- | --- | --- |
 | 播放器状态、侧边栏和小组件 | [Remaining Time](plugins/remaining-time/index.js) | [剩余时间计算](tests/remaining-time.test.mjs) |
 | 注册音源、搜索和解析播放地址 | [酷狗音乐](plugins/kugou/index.js) | [搜索与解析](tests/kugou.test.mjs) |
+| 歌曲评论分页（偏移量、页码和序列号） | [网易云音乐](plugins/netease/index.js) 和 [QQ 音乐](plugins/qqmusic/index.js) | [网易云评论](tests/netease.test.mjs) 和 [QQ 评论](tests/qqmusic.test.mjs) |
 | 解析歌词 | [QQ 音乐](plugins/qqmusic/index.js) | [歌词解码](tests/qqmusic.test.mjs) |
 | 扫码登录与视频分 P | [哔哩哔哩](plugins/bilibili/index.js) | [登录状态](tests/bilibili.test.mjs) |
 | 个人歌单、逐字歌词和漫游 | [网易云音乐](plugins/netease/index.js) | [账户与歌词](tests/netease.test.mjs) |

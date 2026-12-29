@@ -316,6 +316,27 @@ async function songDetails(ids, roam = false) {
   return out;
 }
 
+async function comments(id, { limit, cursor }) {
+  if (!validSongID(id)) throw sourceError("NOT_FOUND", "无效的网易云歌曲 ID");
+  const offset = Number(cursor ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw sourceError("INVALID_RESPONSE", "评论分页参数异常");
+  const path = "/v1/resource/comments/R_SO_4_" + id;
+  const { json } = await postWeapi(path, { rid: id, offset, limit, beforeTime: 0 }, { noSession: true });
+  const { comments: rows, more } = checkCode(json, path);
+  if (!Array.isArray(rows)) throw sourceError("INVALID_RESPONSE", "网易云音乐评论格式异常");
+  const items = [];
+  for (const row of rows.slice(0, limit)) {
+    if (!validSongID(row?.commentId) || typeof row.content !== "string" || !row.content.trim()) continue;
+    items.push({
+      id: String(row.commentId), author: String(row.user?.nickname ?? ""), text: row.content,
+      timeMs: Number.isSafeInteger(row.time) ? row.time : 0,
+      likes: Number.isSafeInteger(row.likedCount) ? row.likedCount : 0,
+    });
+  }
+  const next = offset + Math.min(limit, rows.length);
+  return more && items.length ? { items, nextCursor: String(next) } : { items };
+}
+
 async function searchKind(query, kind, limit, offset) {
   const params = { s: query, type: kind, limit, offset };
   try {
@@ -981,6 +1002,7 @@ export default function activate(pluginAPI) {
     name: "网易云音乐",
     hosts: ["*.163.com", "*.126.net", "*.music.126.net"],
     selectQuality: true,
+    comments,
     search: searchSongs,
     resolve: resolveTrack,
     async lyrics(track) {

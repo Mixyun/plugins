@@ -410,6 +410,48 @@ async function metadataBatch(ids) {
   return rows;
 }
 
+async function comments(mid, { limit, cursor }) {
+  if (!validMID(mid)) throw sourceError("NOT_FOUND", "无效的 QQ 音乐曲目 MID");
+  let page = 0, seq = "";
+  if (cursor !== undefined) {
+    const match = /^(\d+):(.*)$/.exec(cursor);
+    if (!match || !Number.isSafeInteger(Number(match[1]))) throw sourceError("INVALID_RESPONSE", "评论分页参数异常");
+    page = Number(match[1]);
+    seq = match[2];
+  }
+  // The reader uses a numeric song ID. Only use a detail row for this MID.
+  const detail = await gatewayRequest("music.pf_song_detail_svr", "get_song_detail_yqq", { song_mid: mid });
+  const song = detail.track_info;
+  if (song?.mid !== mid || !/^[1-9]\d{0,19}$/.test(String(song.id)) ||
+      (typeof song.id !== "string" && !Number.isSafeInteger(song.id))) {
+    throw sourceError("INVALID_RESPONSE", "无法确认 QQ 音乐歌曲 ID");
+  }
+  const result = await gatewayRequest("music.globalComment.CommentRead", "GetNewCommentList", {
+    BizType: 1, BizId: String(song.id), PageNum: page, PageSize: limit,
+    LastCommentSeqNo: seq, HashTagID: "", PicEnable: 0, AudioEnable: 0, SelfSeeEnable: 0,
+  });
+  const list = result.CommentList;
+  if (!Array.isArray(list?.Comments)) throw sourceError("INVALID_RESPONSE", "QQ 音乐评论格式异常");
+  const rows = list.Comments.slice(0, limit);
+  const items = [];
+  for (const row of rows) {
+    if (!row?.CmId || (typeof row.CmId !== "string" && !Number.isSafeInteger(row.CmId)) ||
+        typeof row.Content !== "string" || !row.Content.trim()) continue;
+    items.push({
+      id: String(row.CmId), author: String(row.Nick ?? ""), text: row.Content,
+      timeMs: Number.isSafeInteger(row.PubTime) ? row.PubTime * 1000 : 0,
+      likes: Number.isSafeInteger(row.PraiseNum) ? row.PraiseNum : 0,
+    });
+  }
+  // Public responses can set HasMore while every SeqNo is empty. In that
+  // case PageNum alone advances the reader.
+  const last = rows[rows.length - 1]?.SeqNo ?? "";
+  if (Number(list.HasMore) === 1 && items.length && typeof last === "string" && (!last || last !== seq)) {
+    return { items, nextCursor: `${page + 1}:${last}` };
+  }
+  return { items };
+}
+
 async function searchQQMusic(query, options) {
   const limit = Math.min(options?.limit ?? 25, 25);
   const page = Number(options?.cursor ?? 1);
@@ -657,6 +699,7 @@ export default function activate(api) {
     },
     library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist() },
     playlist: openPlaylist,
+    comments,
     search: searchQQMusic,
     metadataBatch,
     availabilityBatch,
