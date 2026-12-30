@@ -245,6 +245,63 @@ test("QQ login verifies the account before saving, loads liked songs and keeps c
   await assert.rejects(source.playlist(list.id), /登录/);
 });
 
+test("QQ Music preserves WeChat IDs through QR login, account verification and storage", async (t) => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { auth } = registered.sources[0];
+  const id = "1234567890123456789";
+  const neighbor = "1234567890123456788";
+  assert.equal(Number(id), Number(neighbor)); // A rounded comparison would accept the wrong account.
+  let payload, loginID = id, profileID = id, logins = 0;
+  globalThis.qqMusicQR = op => op === "poll" ? { type: "cookies", payload } : undefined;
+  t.after(() => { delete globalThis.qqMusicQR; });
+  t.mock.method(globalThis, "fetch", async (_, { body, headers }) => {
+    const { req, comm } = JSON.parse(body);
+    const reply = raw => new Response(`{"code":0,"req":{"code":0,"data":${raw}}}`);
+    switch (req.method) {
+      case "GetSession": return reply('{"session":{"uid":"uid","sid":"sid"}}');
+      case "CreateQRCode": return reply('{"qrcodeID":"qr-id","qrcode":"iVBORw0KGgo="}');
+      case "Login":
+        logins++;
+        assert.ok(body.includes(`"musicid":${id},`));
+        assert.equal(req.param.token, `test-"${id}"`);
+        return reply(`{"musicid":${loginID},"musickey":"W_X_sample"}`);
+      case "GetLoginUserInfo":
+        assert.equal(comm.uin, id);
+        assert.equal(comm.tmeLoginType, 1);
+        assert.ok(headers.Cookie.includes(`qqmusic_uin=${id};`));
+        return reply(`{"uin":${profileID},"nick":"Listener ${id}"}`);
+      default: assert.fail(req.method);
+    }
+  });
+  const poll = async raw => {
+    payload = raw;
+    const { key } = await auth.qr.start();
+    return auth.qr.poll(key);
+  };
+  const approved = uin => `{"cookies":{"qqmusic_uin":{"value":${uin}},"qqmusic_key":{"value":${JSON.stringify(`test-"${id}"`)}}}}`;
+  const invalid = [
+    ["{", /授权格式/], ['{"cookies":{}}', /账号 ID 缺失/],
+    ['{"cookies":{"qqmusic_uin":"42"}}', /密钥缺失/],
+    ...['"1e18"', '"-42"', '"0"', '"12345678901234567890"', '"42,0"', '[42]'].map(v => [approved(v), /账号 ID 格式/]),
+  ];
+  for (const [raw, message] of invalid) await assert.rejects(poll(raw), message);
+  assert.equal(logins, 0);
+  profileID = neighbor;
+  await assert.rejects(poll(approved(id)), /验证失败/);
+  profileID = id;
+  loginID = neighbor;
+  await assert.rejects(poll(approved(id)), /验证失败/);
+  assert.equal(api.storage.size, 0);
+  loginID = id;
+  for (const raw of [id, JSON.stringify(id)]) {
+    assert.equal((await poll(approved(raw))).status, "signedIn");
+    assert.equal(JSON.parse(api.storage.get("session")).uin, id);
+    assert.deepEqual(await auth.status(), { signedIn: true, id, name: `Listener ${id}`, avatar: "" });
+    await auth.signOut();
+  }
+});
+
 test("batch metadata uses labeled details and checks each returned MID", async (t) => {
   const { api, registered } = makeMockAPI();
   t.after(activate(api));

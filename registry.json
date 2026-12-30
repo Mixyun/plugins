@@ -31,7 +31,7 @@
     {
       "id": "qqmusic",
       "name": "QQ 音乐",
-      "version": "1.8.0",
+      "version": "1.8.1",
       "author": "Shizuku11451",
       "description": "接入 QQ 音乐搜索、专辑、歌手全部作品、猜你喜欢、相似歌曲、QQ 音乐 App 扫码登录、歌单与收藏分页、播放、歌词和评论。",
       "source": "qqmusic",
@@ -43,8 +43,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "dfae37d0538d4d2d7f045ee88ece966883cff0cacbf50e3c020deaf8a2086658",
-        "index.js": "7b3dc8e14c981b511933149ffbb84910d39eccb666d6392997d3984a9d5a9ee1",
+        "plugin.json": "ca3d6cbd54abf36aecff4e367050220d38b7ca69e15e4cb0f7a2f649ca7cc727",
+        "index.js": "29f6de3db78fdc6e275dc627f0b11db3189f7fd0d00fd04cba66a88abef1364a",
         "icon.jpg": "60da0c28501eef172c86a3ac617117771d4bdf1add7dc9f60acc0a136a93b1f1"
       },
       "permissions": [

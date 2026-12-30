@@ -193,6 +193,28 @@ async function startQR() {
   return { key, png };
 }
 
+// WeChat IDs can be 19 digits. Preserve integer literals before JSON.parse
+// rounds them. Match entire strings first so quoted text stays untouched.
+function parseAccountJSON(text) {
+  const tokens = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  return JSON.parse(text.replace(tokens, token => /^[1-9]\d{15,}$/.test(token) ? `"${token}"` : token));
+}
+
+function qrCredentials(payload) {
+  let cookies;
+  try { cookies = parseAccountJSON(payload)?.cookies; }
+  catch { throw new Error("QQ 音乐授权格式异常"); }
+  if (!cookies || typeof cookies !== "object" || Array.isArray(cookies)) throw new Error("QQ 音乐授权格式异常");
+  const value = name => cookies[name]?.value ?? cookies[name];
+  const raw = value("qqmusic_uin");
+  if (raw == null || raw === "") throw new Error("QQ 音乐授权账号 ID 缺失");
+  const musicid = Number.isSafeInteger(raw) ? String(raw) : raw;
+  if (typeof musicid !== "string" || !/^[1-9]\d{0,18}$/.test(musicid)) throw new Error("QQ 音乐授权账号 ID 格式异常");
+  const token = value("qqmusic_key");
+  if (typeof token !== "string" || !token.trim()) throw new Error("QQ 音乐授权密钥缺失");
+  return { musicid, token };
+}
+
 async function pollQR(key) {
   const attempt = pendingQR;
   if (!key || key !== attempt?.key) return { status: "expired" };
@@ -206,15 +228,11 @@ async function pollQR(key) {
     closeQR();
     return { status: "expired", message: event?.type === "canceled" ? "已取消登录" : "二维码已失效，请刷新" };
   }
-  const cookies = JSON.parse(event.payload).cookies;
-  const value = (name) => cookies?.[name]?.value ?? cookies?.[name];
-  const musicid = Number(value("qqmusic_uin"));
-  const token = value("qqmusic_key");
-  if (!Number.isSafeInteger(musicid) || musicid <= 0 || typeof token !== "string" || !token) throw new Error("QQ 音乐授权信息缺失");
+  const { musicid, token } = qrCredentials(event.payload);
   const data = await loginRequest({ ...attempt.comm, tmeLoginType: 6 }, "Login", { musicid, qrCodeID: key, token });
   const session = { uin: String(data.str_musicid || data.musicid), key: data.musickey || data.qm_keyst, euin: data.encryptUin,
     loginType: Number(data.loginType ?? data.tmeLoginType) === 1 || data.musickey?.startsWith("W_X") ? 1 : 2 };
-  if (!validSession(session) || !(await profile(session)).signedIn) throw new Error("QQ 音乐账号验证失败");
+  if (session.uin !== musicid || !validSession(session) || !(await profile(session)).signedIn) throw new Error("QQ 音乐账号验证失败");
   if (pendingQR !== attempt) return { status: "expired" };
   closeQR();
   clearLiked();
@@ -438,6 +456,10 @@ async function postGateway(body, session) {
     Object.assign(body.comm, { uin: session.uin, authst: session.key, tmeLoginType: session.loginType === 1 ? 1 : 2 });
     headers.Cookie = `uin=${session.uin}; qqmusic_uin=${session.uin}; qqmusic_key=${session.key}`;
   }
+  const method = body.req?.method;
+  let encoded = JSON.stringify(body);
+  // Login expects a JSON integer. Only unquote the validated decimal ID.
+  if (method === "Login") encoded = encoded.replace(/"musicid":"([1-9]\d{0,18})"/, '"musicid":$1');
   const res = await fetch(GATEWAY_URL, {
     method: "POST",
     redirect: "manual",
@@ -448,7 +470,7 @@ async function postGateway(body, session) {
       Accept: "application/json",
       Referer: QQ_REFERER,
     },
-    body: JSON.stringify(body),
+    body: encoded,
   });
   if (!res.ok) {
     const code = res.status === 429 ? "RATE_LIMITED"
@@ -457,7 +479,8 @@ async function postGateway(body, session) {
     throw sourceError(code, `QQ 音乐网关请求失败 (HTTP ${res.status})`);
   }
   try {
-    const data = await res.json();
+    const data = method === "Login" || method === "GetLoginUserInfo"
+      ? parseAccountJSON(await res.text()) : await res.json();
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
     return data;
   } catch {
