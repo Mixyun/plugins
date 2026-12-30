@@ -302,6 +302,59 @@ test("QQ Music preserves WeChat IDs through QR login, account verification and s
   }
 });
 
+test("QQ verifies nested login profiles without relying on a second top-level UIN", async t => {
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const { auth } = registered.sources[0];
+  const id = "1234567890123456789";
+  const other = "1234567890123456788";
+  const info = { nick: "Listener", logo: "https://y.qq.com/avatar.jpg" };
+  const login = { str_musicid: id, musickey: "W_X_sample" };
+  let credentials = login, profile = { info }, profileCode = 0;
+  globalThis.qqMusicQR = op => op === "poll" ? {
+    type: "cookies", payload: JSON.stringify({ cookies: { qqmusic_uin: id, qqmusic_key: "temporary" } }),
+  } : undefined;
+  t.after(() => { delete globalThis.qqMusicQR; });
+  t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    const { req, comm } = JSON.parse(body);
+    const reply = (data, code = 0) => Response.json({ code: 0, req: { code, data } });
+    switch (req.method) {
+      case "GetSession": return reply({ session: { uid: "uid", sid: "sid" } });
+      case "CreateQRCode": return reply({ qrcodeID: "qr-id", qrcode: "iVBORw0KGgo=" });
+      case "Login": return reply(credentials);
+      case "GetLoginUserInfo":
+        assert.equal(comm.authst, login.musickey);
+        assert.equal(comm.tmeLoginType, 1);
+        return reply(profile, profileCode);
+      default: assert.fail(req.method);
+    }
+  });
+  const scan = async () => auth.qr.poll((await auth.qr.start()).key);
+  const expected = { signedIn: true, id, name: info.nick, avatar: info.logo };
+  assert.equal((await scan()).status, "signedIn");
+  assert.deepEqual(await auth.status(), expected);
+  profile = { userInfo: { ...info, uin: id } };
+  assert.deepEqual(await auth.status(), expected);
+  profileCode = 1000;
+  assert.deepEqual(await auth.status(), { signedIn: false });
+  await auth.signOut();
+  await assert.rejects(scan(), /资料请求失败.*1000/);
+  profileCode = 0;
+  for (profile of [{}, { info: {} }, { info: { nick: "" } }, { nick: "anonymous" }]) {
+    await assert.rejects(scan(), /资料不完整/);
+  }
+  for (profile of [{ uin: other, info }, { uin: id, info: { ...info, uin: other } },
+    { userInfo: { ...info, musicid: other } }, { info: { ...info, uin: 0 } }]) {
+    await assert.rejects(scan(), /资料账号不一致/);
+  }
+  profile = { info };
+  credentials = { ...login, str_musicid: other };
+  await assert.rejects(scan(), /扫码账号不一致/);
+  credentials = { ...login, musickey: "" };
+  await assert.rejects(scan(), /登录凭证无效/);
+  assert.equal(api.storage.size, 0);
+});
+
 test("batch metadata uses labeled details and checks each returned MID", async (t) => {
   const { api, registered } = makeMockAPI();
   t.after(activate(api));

@@ -208,8 +208,8 @@ function qrCredentials(payload) {
   const value = name => cookies[name]?.value ?? cookies[name];
   const raw = value("qqmusic_uin");
   if (raw == null || raw === "") throw new Error("QQ 音乐授权账号 ID 缺失");
-  const musicid = Number.isSafeInteger(raw) ? String(raw) : raw;
-  if (typeof musicid !== "string" || !/^[1-9]\d{0,18}$/.test(musicid)) throw new Error("QQ 音乐授权账号 ID 格式异常");
+  const musicid = accountID(raw);
+  if (!musicid) throw new Error("QQ 音乐授权账号 ID 格式异常");
   const token = value("qqmusic_key");
   if (typeof token !== "string" || !token.trim()) throw new Error("QQ 音乐授权密钥缺失");
   return { musicid, token };
@@ -230,9 +230,11 @@ async function pollQR(key) {
   }
   const { musicid, token } = qrCredentials(event.payload);
   const data = await loginRequest({ ...attempt.comm, tmeLoginType: 6 }, "Login", { musicid, qrCodeID: key, token });
-  const session = { uin: String(data.str_musicid || data.musicid), key: data.musickey || data.qm_keyst, euin: data.encryptUin,
-    loginType: Number(data.loginType ?? data.tmeLoginType) === 1 || data.musickey?.startsWith("W_X") ? 1 : 2 };
-  if (session.uin !== musicid || !validSession(session) || !(await profile(session)).signedIn) throw new Error("QQ 音乐账号验证失败");
+  const session = { uin: accountID(data.str_musicid || data.musicid), key: data.musickey || data.qm_keyst, euin: data.encryptUin };
+  if (!validSession(session)) throw new Error("QQ 音乐账号验证失败：登录凭证无效");
+  if (session.uin !== musicid) throw new Error("QQ 音乐账号验证失败：登录账号与扫码账号不一致");
+  session.loginType = Number(data.loginType ?? data.tmeLoginType) === 1 || session.key.startsWith("W_X") ? 1 : 2;
+  await profile(session, true);
   if (pendingQR !== attempt) return { status: "expired" };
   closeQR();
   clearLiked();
@@ -241,8 +243,13 @@ async function pollQR(key) {
   return { status: "signedIn" };
 }
 
+function accountID(value) {
+  if (Number.isSafeInteger(value)) value = String(value);
+  return typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) ? value : "";
+}
+
 function validSession(session) {
-  return session && /^[1-9]\d*$/.test(session.uin) && typeof session.key === "string" && /^[^;\s]+$/.test(session.key);
+  return session && typeof session.uin === "string" && !!accountID(session.uin) && typeof session.key === "string" && /^[^;\s]+$/.test(session.key);
 }
 
 async function currentSession() {
@@ -254,15 +261,30 @@ async function currentSession() {
   } catch { return null; }
 }
 
-async function profile(session) {
+async function profile(session, signingIn = false) {
   if (!session) return { signedIn: false };
+  const reject = reason => {
+    if (signingIn) throw new Error(`QQ 音乐账号验证失败：${reason}`);
+    return { signedIn: false };
+  };
   const result = await postGateway({
-    comm: { format: "json" },
+    comm: { format: "json", tmeAppID: "qqmusic", qq: session.uin },
     req: { module: "music.UserInfo.userInfoServer", method: "GetLoginUserInfo", param: {} },
   }, session);
-  const data = result.req && result.req.data;
-  if (result.code !== 0 || !data || result.req.code !== 0 || String(data.uin) !== session.uin) return { signedIn: false };
-  return { signedIn: true, id: session.uin, name: data.nick || data.nickname || session.uin, avatar: data.headurl || "" };
+  const code = result.code !== 0 ? result.code : result.req?.code;
+  if (code !== 0) return reject(`资料请求失败 (${Number.isSafeInteger(code) ? code : "未知状态"})`);
+  const data = result.req.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return reject("资料不完整");
+  // GetLoginUserInfo may return only info.nick and info.logo. The account ID
+  // was bound to the QR by Login; check every ID the profile does supply.
+  const nested = data.info ?? data.userInfo;
+  const ids = [data, data.info, data.userInfo].flatMap(user => [user?.uin, user?.musicid, user?.str_musicid])
+    .filter(id => id !== undefined);
+  if (ids.some(id => accountID(id) !== session.uin)) return reject("资料账号不一致");
+  const nick = nested?.nick || nested?.nickname;
+  if (!ids.length && (typeof nick !== "string" || !nick.trim())) return reject("资料不完整");
+  return { signedIn: true, id: session.uin, name: nick || data.nick || data.nickname || session.uin,
+    avatar: nested?.logo || nested?.headurl || data.headurl || data.logo || "" };
 }
 
 async function gatewayRequest(module, method, param, session) {
