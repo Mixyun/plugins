@@ -385,3 +385,21 @@ test("NetEase structured credits stay out of lyrics and translations", async (t)
   const plain = await registered.sources[0].lyrics(track);
   assert.deepEqual(plain.lines.map(line => line.text), ["{合唱}", "普通歌词"]);
 });
+
+test("NetEase LRC accepts colon millisecond separators", async (t) => {
+  const origFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = origFetch; });
+  globalThis.fetch = async () => jsonResponse({
+    code: 200,
+    lrc: { lyric: "[00:02:92]浮つく心臓、数mm\n[00:05.44]私の気持ちを送信中..." },
+    tlyric: { lyric: "[00:02:92]浮躁的心脏，数毫米\n[00:05.44]正在发送我的心意..." },
+  });
+  const { api, registered } = makeMockAPI();
+  t.after(activate(api));
+  const result = await registered.sources[0].lyrics({ id: `pl:netease/netease:${SONG.id}` });
+  assert.equal(result.synced, true);
+  assert.deepEqual(result.lines, [
+    { timeMs: 2920, text: "浮つく心臓、数mm", translation: "浮躁的心脏，数毫米" },
+    { timeMs: 5440, text: "私の気持ちを送信中...", translation: "正在发送我的心意..." },
+  ]);
+});
