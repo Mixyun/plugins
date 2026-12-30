@@ -1,7 +1,7 @@
 {
   "id": "bilibili",
   "name": "哔哩哔哩",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "author": "Shizuku11451",
   "description": "支持扫码登录、自建收藏夹、我追的合集和收藏夹、多 P 分页、关键词和 BV 号搜索、音乐视频推荐、视频评论与音频播放。",
   "source": "bilibili",

@@ -42,7 +42,8 @@ function parseDurationText(text) {
 
 function normalizeArtwork(pic) {
   let u = String(pic || "").trim();
-  if (!u) return [];
+  // This is the literal spelling of Bilibili's placeholder filename.
+  if (!u || /\/viedeo_material_default\.png(?:[?@]|$)/.test(u)) return [];
   if (u.startsWith("//")) u = "https:" + u;
   else if (u.startsWith("http://")) u = "https://" + u.slice(7);
   if (!u.startsWith("https://")) return [];
@@ -144,9 +145,24 @@ async function folders() {
     // existing folders. Never turn an expired login into a partial success.
     if (!created.length || err.code === "AUTH_EXPIRED") throw err;
   }
+  const lists = created.concat(followed).slice(0, 1000);
+  // A season can return all its videos at once. Only probe a few missing
+  // covers, after deduplication, and never walk continuation pages here.
+  const missing = lists.filter(p => p.id.startsWith("follow.") && p.trackCount > 0 && !p.artwork.length);
+  for (const item of missing.slice(0, 3)) {
+    await checkLogin(session);
+    const folder = item.id.split(".")[2];
+    try {
+      const { header } = await readFavoriteBatch({ session, me, folder, kind: "follow" }, undefined, 100, 1);
+      item.artwork = header.artwork;
+    } catch (err) {
+      if (err.code === "AUTH_EXPIRED") throw err;
+      if (err.code === "RATE_LIMITED") break;
+    }
+  }
   await checkLogin(session);
   if (revision !== loginRevision) throw sourceError("UNAVAILABLE", "哔哩哔哩账号已切换");
-  return created.concat(followed).slice(0, 1000);
+  return lists;
 }
 
 async function folderList(session, me, collected) {
@@ -179,15 +195,14 @@ async function folderList(session, me, collected) {
 // Folders return pages of 20. Seasons can return the whole collection in
 // one response, without has_more or a type on the videos. Keep no cookies.
 // Mutate a copy so retrying a failed continuation starts at the same page.
-async function favoriteBatch(id, state, limit) {
-  const { session, me, folder, kind } = await favoriteOwner(id);
+async function readFavoriteBatch({ session, me, folder, kind }, state, limit, maxCalls = 5) {
   const season = kind === "follow";
   const path = season ? `space/fav/season/list?season_id=${folder}` : `v3/fav/resource/list?media_id=${folder}&order=mtime`;
   const seen = new Set(state?.seen);
   const pending = state?.pending.slice() || [];
   let page = state?.page || 1, more = state?.more ?? true;
   let header;
-  for (let calls = 0; more && pending.length < limit && calls < 5; calls++) {
+  for (let calls = 0; more && pending.length < limit && calls < maxCalls; calls++) {
     const url = `${API_BASE}${path}&platform=web&ps=20&pn=${page}`;
     const { data } = await requestJSON(url, session);
     await checkLogin(session);
@@ -221,7 +236,7 @@ async function favoriteBatch(id, state, limit) {
   }
   const tracks = pending.splice(0, limit);
   if (more && !tracks.length) throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹分页没有可用视频");
-  if (header && !header.artwork.length && tracks.length) header.artwork = tracks[0].artwork;
+  if (header && !header.artwork.length) header.artwork = tracks.find(t => t.artwork.length)?.artwork || [];
   const next = more || pending.length ? { page, more, seen, pending } : undefined;
   return { header, tracks, next };
 }
@@ -364,7 +379,7 @@ function resetLists() {
 }
 
 async function readPage(id, limit, state) {
-  if (/^(fav|follow|saved)\./.test(id)) return favoriteBatch(id, state, limit);
+  if (/^(fav|follow|saved)\./.test(id)) return readFavoriteBatch(await favoriteOwner(id), state, limit);
   const match = /^(parts|season)\.(BV[0-9A-Za-z]{10})$/.exec(id);
   if (!match) throw sourceError("NOT_FOUND", "无效的哔哩哔哩歌单");
   const list = state?.list || await lookupBV(match[2], match[1] === "parts" ? "detail" : "season");
@@ -668,7 +683,7 @@ export default function activate(api) {
   const offSource = api.sources.register({
     id: "bilibili",
     name: "哔哩哔哩",
-    hosts: ["*.bilivideo.com", "*.bilivideo.cn", "*.mountaintoys.cn", "*.hdslb.com", "www.bilibili.com", "account.bilibili.com"],
+    hosts: ["*.bilivideo.com", "*.bilivideo.cn", "*.mountaintoys.cn", "*.hdslb.com", "archive.biliimg.com", "www.bilibili.com", "account.bilibili.com"],
     selectQuality: true,
     auth: {
       status: account,
