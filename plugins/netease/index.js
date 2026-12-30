@@ -934,7 +934,7 @@ function parseLRC(lrcText, transText) {
       if (!line) continue;
       const tags = [];
       let rest = line;
-      const re = /^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/;
+      const re = /^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/;
       while (true) {
         const m = re.exec(rest);
         if (!m) break;
