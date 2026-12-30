@@ -94,12 +94,17 @@ async function account() {
   return profile(await storage.get("session"));
 }
 
-function folderSummary(folder, me) {
+// Bilibili puts followed UGC seasons (21) and other people's folders (11)
+// in one list. Their IDs can overlap with each other and with our folders.
+function folderSummary(folder, me, kind) {
+  const mine = kind === "fav";
+  const label = kind === "follow" ? "我追的合集" : "我追的收藏夹";
   return {
-    id: `fav.${me.id}.${folder.id}`,
+    id: `${kind}.${me.id}.${folder.id}`,
     title: stripHighlight(folder.title),
-    owner: me.name,
-    mine: true,
+    owner: mine ? me.name : [label, folder.upper?.name].filter(Boolean).join(" · "),
+    mine,
+    saved: !mine,
     artwork: normalizeArtwork(folder.cover),
     trackCount: Number(folder.media_count) || 0,
     tracks: [],
@@ -114,12 +119,12 @@ async function favoriteOwner(id) {
   const session = await storage.get("session");
   const me = await profile(session);
   if (!me.signedIn && id === undefined) return {};
-  const match = /^fav\.([1-9]\d*)\.([1-9]\d*)$/.exec(id);
-  if (!me.signedIn || (id !== undefined && (!match || match[1] !== me.id))) {
-    throw sourceError(me.signedIn ? "PERMISSION_DENIED" : "AUTH_REQUIRED", "请使用收藏夹所属的哔哩哔哩账号登录");
+  const match = /^(fav|follow|saved)\.([1-9]\d*)\.([1-9]\d*)$/.exec(id);
+  if (!me.signedIn || (id !== undefined && (!match || match[2] !== me.id))) {
+    throw sourceError(me.signedIn ? "PERMISSION_DENIED" : "AUTH_REQUIRED", "请使用收藏夹或合集所属的哔哩哔哩账号登录");
   }
   await checkLogin(session);
-  return { session, me, folder: match?.[2] };
+  return { session, me, kind: match?.[1], folder: match?.[3] };
 }
 
 async function checkLogin(session) {
@@ -127,49 +132,78 @@ async function checkLogin(session) {
 }
 
 async function folders() {
+  const revision = loginRevision;
   const { session, me } = await favoriteOwner();
   if (!me) return [];
+  const created = await folderList(session, me, false);
+  let followed = [];
+  try {
+    if (created.length < 1000) followed = await folderList(session, me, true);
+  } catch (err) {
+    // A temporary failure of the subscription endpoint must not hide
+    // existing folders. Never turn an expired login into a partial success.
+    if (!created.length || err.code === "AUTH_EXPIRED") throw err;
+  }
+  await checkLogin(session);
+  if (revision !== loginRevision) throw sourceError("UNAVAILABLE", "哔哩哔哩账号已切换");
+  return created.concat(followed).slice(0, 1000);
+}
+
+async function folderList(session, me, collected) {
+  const path = collected ? `collected/list?up_mid=${me.id}&platform=web` : `created/list?up_mid=${me.id}&type=2`;
   const items = new Map();
+  const seen = new Set();
   let repeats = 0;
   for (let page = 1; page <= 50; page++) {
-    const { data } = await requestJSON(`${API_BASE}v3/fav/folder/created/list?up_mid=${me.id}&type=2&ps=20&pn=${page}`, session);
+    const { data } = await requestJSON(`${API_BASE}v3/fav/folder/${path}&ps=20&pn=${page}`, session);
     await checkLogin(session);
-    const before = items.size;
+    if (!data || (data.list != null && !Array.isArray(data.list))) throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏列表异常");
+    const before = seen.size;
     for (const entry of data.list || []) {
       if (!entry || !/^[1-9]\d*$/.test(entry.id)) continue;
-      const previous = items.get(String(entry.id));
-      if (!previous) items.set(String(entry.id), folderSummary(entry, me));
-      else if (!previous.artwork.length) previous.artwork = normalizeArtwork(entry.cover);
+      seen.add(`${entry.type}.${entry.id}`);
+      if (collected && (entry.state || ![11, 21].includes(entry.type) || !stripHighlight(entry.title))) continue;
+      const kind = !collected ? "fav" : entry.type === 21 ? "follow" : "saved";
+      const summary = folderSummary(entry, me, kind);
+      const previous = items.get(summary.id);
+      if (!previous) items.set(summary.id, summary);
+      else if (!previous.artwork.length) previous.artwork = summary.artwork;
     }
     if (!data.has_more) return [...items.values()];
-    repeats = items.size === before ? repeats + 1 : 0;
+    repeats = seen.size === before ? repeats + 1 : 0;
     if (repeats >= 2) break;
   }
   throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹分页异常");
 }
 
-// Fetch 20 raw rows per request. Keep unconsumed rows and IDs, never cookies.
+// Folders return pages of 20. Seasons can return the whole collection in
+// one response, without has_more or a type on the videos. Keep no cookies.
 // Mutate a copy so retrying a failed continuation starts at the same page.
 async function favoriteBatch(id, state, limit) {
-  const { session, me, folder } = await favoriteOwner(id);
+  const { session, me, folder, kind } = await favoriteOwner(id);
+  const season = kind === "follow";
+  const path = season ? `space/fav/season/list?season_id=${folder}` : `v3/fav/resource/list?media_id=${folder}&order=mtime`;
   const seen = new Set(state?.seen);
   const pending = state?.pending.slice() || [];
   let page = state?.page || 1, more = state?.more ?? true;
   let header;
   for (let calls = 0; more && pending.length < limit && calls < 5; calls++) {
-    const url = `${API_BASE}v3/fav/resource/list?media_id=${folder}&platform=web&order=mtime&ps=20&pn=${page}`;
+    const url = `${API_BASE}${path}&platform=web&ps=20&pn=${page}`;
     const { data } = await requestJSON(url, session);
     await checkLogin(session);
     const info = data?.info;
-    if (String(info?.id) !== folder || (info.upper && String(info.upper.mid) !== me.id)) {
-      throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹信息不匹配");
+    if (String(info?.id) !== folder || (kind === "fav" && info.upper && String(info.upper.mid) !== me.id)) {
+      throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹或合集信息不匹配");
     }
-    header ??= folderSummary(info, me);
-    if (Array.isArray(data.medias) ? data.medias.length > 20 : (data.medias != null || data.has_more || info.media_count > 0)) {
-      throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹内容异常");
+    header ??= folderSummary(info, me, kind);
+    const videos = data.medias ?? [];
+    if (!Array.isArray(videos) || (!season && videos.length > 20) || (data.medias == null && (data.has_more || info.media_count > 0))) {
+      throw sourceError("INVALID_RESPONSE", "哔哩哔哩收藏夹或合集内容异常");
     }
-    for (const video of data.medias || []) {
-      if (!video || video.type !== 2 || (video.attr & 1) || !BV_RE.test(video.bvid) || seen.has(video.bvid)) continue;
+    for (const video of videos) {
+      if (seen.size >= 5000) break;
+      if (!video || (video.attr & 1) || !BV_RE.test(video.bvid) || seen.has(video.bvid)) continue;
+      if (video.type !== 2 && !(season && video.type == null)) continue;
       const title = stripHighlight(video.title);
       if (!title) continue;
       seen.add(video.bvid);
@@ -179,7 +213,8 @@ async function favoriteBatch(id, state, limit) {
         url: `${SITE_URL}video/${video.bvid}/`,
       });
     }
-    more = Boolean(data.has_more) && page < 250;
+    const hasMore = data.has_more ?? (season && videos.length === 20 && page * 20 < info.media_count);
+    more = Boolean(hasMore) && page < 250 && seen.size < 5000;
     page++;
     // Large folders need all 50 host pages to fit 5,000 videos.
     if (!state && pending.length && !(info.media_count > 4900)) break;
@@ -329,7 +364,7 @@ function resetLists() {
 }
 
 async function readPage(id, limit, state) {
-  if (id.startsWith("fav.")) return favoriteBatch(id, state, limit);
+  if (/^(fav|follow|saved)\./.test(id)) return favoriteBatch(id, state, limit);
   const match = /^(parts|season)\.(BV[0-9A-Za-z]{10})$/.exec(id);
   if (!match) throw sourceError("NOT_FOUND", "无效的哔哩哔哩歌单");
   const list = state?.list || await lookupBV(match[2], match[1] === "parts" ? "detail" : "season");
