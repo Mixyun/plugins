@@ -228,7 +228,7 @@ test("followed seasons and folders keep subscription order and distinct account-
       assert.equal(q.get("ps"), "20");
       if (q.get("pn") === "1") return ok({ list: [season, { ...season, id: 9, state: 1 }, { ...season, type: 99, id: 10 }], has_more: true });
       assert.equal(q.get("pn"), "2");
-      return ok({ list: [{ ...season, cover: "//i0.hdslb.com/cover.jpg" }, folder], has_more: false });
+      return ok({ list: [{ ...season, cover: "//archive.biliimg.com/bfs/archive/cover.jpg" }, folder], has_more: false });
     }
     if (pathname.endsWith("/resource/list")) {
       assert.equal(q.get("media_id"), "8");
@@ -250,7 +250,8 @@ test("followed seasons and folders keep subscription order and distinct account-
   assert.equal(lists[1].saved, true);
   assert.equal(lists[1].owner, "我追的合集 · Band");
   assert.equal(lists[1].title, "Set & Live");
-  assert.equal(lists[1].artwork[0].url, "https://i0.hdslb.com/cover.jpg");
+  assert.equal(lists[1].artwork[0].url, "https://archive.biliimg.com/bfs/archive/cover.jpg");
+  assert.ok(src.hosts.includes(new URL(lists[1].artwork[0].url).hostname));
   const first = await src.playlistPage(lists[1].id, { limit: 100 });
   assert.equal(first.id, lists[1].id);
   assert.equal(first.tracks.length, 100);
@@ -269,6 +270,62 @@ test("followed seasons and folders keep subscription order and distinct account-
   await src.auth.signOut();
   await assert.rejects(src.playlistPage(first.id, { limit: 100, cursor: first.nextCursor }), { code: "UNAVAILABLE" });
   await assert.rejects(src.playlist(first.id), { code: "AUTH_REQUIRED" });
+});
+
+test("followed seasons use a video thumbnail for Bilibili's default artwork", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", "sample");
+  t.after(activate(api));
+  const src = registered.sources[0];
+  const season = { type: 21, id: 8, title: "Set", media_count: 3,
+    cover: "https://s1.hdslb.com/bfs/templar/york-static/viedeo_material_default.png" };
+  const video = { bvid: "BV1xx411c7mD", title: "Live", cover: "//i0.hdslb.com/live.jpg" };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const ok = data => Response.json({ code: 0, data });
+    if (url.endsWith("/nav")) return ok({ isLogin: true, mid: 42 });
+    if (url.includes("/created/list")) return ok({ list: [] });
+    if (url.includes("/collected/list")) return ok({ list: [season, { ...season, id: 9, cover: "" }, { ...season, id: 10, media_count: 0 }] });
+    const id = new URL(url).searchParams.get("season_id");
+    requests.push(id);
+    if (id === "9") return Response.json({ code: -404 });
+    return ok({ info: season, medias: [
+      { ...video, attr: 1, cover: "//i0.hdslb.com/gone.jpg" }, { ...video, bvid: "BV1xx411c7mE", cover: "" }, video,
+    ] });
+  });
+  const lists = await src.library.playlists();
+  assert.deepEqual(requests, ["8", "9"]);
+  assert.deepEqual(lists.map(p => p.artwork[0]?.url), ["https://i0.hdslb.com/live.jpg", undefined, undefined]);
+  assert.deepEqual(lists[0].tracks, []);
+  const detail = await src.playlist(lists[0].id);
+  assert.deepEqual(detail.artwork, lists[0].artwork);
+});
+
+test("season artwork probes are bounded and respect throttling and login changes", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", "sample");
+  t.after(activate(api));
+  const src = registered.sources[0];
+  const list = Array.from({ length: 5 }, (_, i) => ({ type: 21, id: i + 1, title: "Set", media_count: 1 }));
+  let calls = 0, code = -404;
+  t.mock.method(globalThis, "fetch", async url => {
+    const ok = data => Response.json({ code: 0, data });
+    if (url.endsWith("/nav")) return ok({ isLogin: true, mid: 42 });
+    if (url.includes("/created/list")) return ok({ list: [] });
+    if (url.includes("/collected/list")) return ok({ list });
+    calls++;
+    if (!code) api.storage.set("session", "other");
+    return Response.json({ code });
+  });
+  assert.equal((await src.library.playlists()).length, 5);
+  assert.equal(calls, 3);
+  code = -412;
+  assert.equal((await src.library.playlists()).length, 5);
+  assert.equal(calls, 4);
+  code = -101;
+  await assert.rejects(src.library.playlists(), { code: "AUTH_EXPIRED" });
+  code = 0;
+  await assert.rejects(src.library.playlists(), { code: "UNAVAILABLE" });
 });
 
 test("Bilibili follows paginated seasons, checks the response ID and isolates login changes", async t => {
