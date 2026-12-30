@@ -189,6 +189,8 @@ test("favorites keep folder order, filter unavailable videos and reject account 
     if (url.endsWith("/nav")) data = { isLogin: true, mid: 42, uname: "Listener" };
     else if (url.includes("folder/created/list")) {
       data = { list: [{ id: page === 3 ? 9 : 8, title: "Music" }], has_more: page < 3 };
+    } else if (url.includes("folder/collected/list")) {
+      data = { list: null, count: 0, has_more: false };
     } else {
       assert.match(url, /media_id=8/);
       data = { info: { id: 8, title: "Music" }, medias: [video, { ...video, attr: 1, bvid: "BV1xx411c7mE" }], has_more: page < 2 };
@@ -204,6 +206,100 @@ test("favorites keep folder order, filter unavailable videos and reject account 
   await assert.rejects(source.playlist("fav.43.8"), /账号/);
   switchAccount = true;
   await assert.rejects(source.playlist(lists[0].id), /切换/);
+});
+
+test("followed seasons and folders keep subscription order and distinct account-scoped IDs", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", "sample");
+  t.after(activate(api));
+  const src = registered.sources[0];
+  const season = { type: 21, id: 8, title: "Set &amp; Live", upper: { mid: 77, name: "Band" }, media_count: 123 };
+  const folder = { ...season, type: 11, title: "Saved", media_count: 1 };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.headers.Cookie, "SESSDATA=sample");
+    const { pathname, searchParams: q } = new URL(url);
+    calls.push(pathname);
+    const ok = data => Response.json({ code: 0, data });
+    if (pathname.endsWith("/nav")) return ok({ isLogin: true, mid: 42, uname: "Listener" });
+    if (pathname.endsWith("/created/list")) return ok({ list: [{ id: 8, title: "Mine" }] });
+    if (pathname.endsWith("/collected/list")) {
+      assert.equal(q.get("up_mid"), "42");
+      assert.equal(q.get("ps"), "20");
+      if (q.get("pn") === "1") return ok({ list: [season, { ...season, id: 9, state: 1 }, { ...season, type: 99, id: 10 }], has_more: true });
+      assert.equal(q.get("pn"), "2");
+      return ok({ list: [{ ...season, cover: "//i0.hdslb.com/cover.jpg" }, folder], has_more: false });
+    }
+    if (pathname.endsWith("/resource/list")) {
+      assert.equal(q.get("media_id"), "8");
+      return ok({ info: folder, medias: [{ type: 2, bvid: "BV1xx411c7mD", title: "From a folder" }] });
+    }
+    assert.equal(pathname, "/x/space/fav/season/list");
+    assert.equal(q.get("season_id"), "8");
+    assert.equal(q.get("pn"), "1");
+    const medias = Array.from({ length: 123 }, (_, i) => ({ bvid: "BV" + String(i).padStart(10, "0"), title: `Clip ${i}`,
+      upper: { name: "Performer" }, duration: 31, cover: "//i0.hdslb.com/video.jpg" }));
+    medias.push(medias[0], { ...medias[1], bvid: "BV1xx411c7mD", attr: 1 }, { ...medias[2], bvid: "bad" });
+    return ok({ info: season, medias });
+  });
+  const lists = await src.library.playlists();
+  assert.deepEqual(lists.map(p => p.id), ["fav.42.8", "follow.42.8", "saved.42.8"]);
+  assert.equal(calls.length, 4); // Summary loading does not fetch each collection.
+  assert.equal(lists[0].mine, true);
+  assert.equal(lists[1].mine, false);
+  assert.equal(lists[1].saved, true);
+  assert.equal(lists[1].owner, "我追的合集 · Band");
+  assert.equal(lists[1].title, "Set & Live");
+  assert.equal(lists[1].artwork[0].url, "https://i0.hdslb.com/cover.jpg");
+  const first = await src.playlistPage(lists[1].id, { limit: 100 });
+  assert.equal(first.id, lists[1].id);
+  assert.equal(first.tracks.length, 100);
+  assert.equal(first.tracks[0].durationMs, 31000);
+  assert.equal(first.tracks[0].artists[0].name, "Performer");
+  assert.equal(first.artwork[0].url, first.tracks[0].artwork[0].url);
+  const rest = await src.playlistPage(first.id, { limit: 100, cursor: first.nextCursor });
+  assert.equal(rest.tracks.length, 23);
+  assert.equal(rest.tracks[0].title, "Clip 100");
+  assert.equal(rest.nextCursor, undefined);
+  assert.equal(calls.filter(p => p.endsWith("/season/list")).length, 1);
+  const saved = await src.playlist(lists[2].id);
+  assert.equal(saved.owner, "我追的收藏夹 · Band");
+  assert.equal(saved.tracks[0].id, "BV1xx411c7mD");
+  for (const id of ["follow.77.8", "saved.77.8"]) await assert.rejects(src.playlist(id), { code: "PERMISSION_DENIED" });
+  await src.auth.signOut();
+  await assert.rejects(src.playlistPage(first.id, { limit: 100, cursor: first.nextCursor }), { code: "UNAVAILABLE" });
+  await assert.rejects(src.playlist(first.id), { code: "AUTH_REQUIRED" });
+});
+
+test("Bilibili follows paginated seasons, checks the response ID and isolates login changes", async t => {
+  const { api, registered } = makeMockAPI();
+  api.storage.set("session", "sample");
+  t.after(activate(api));
+  const src = registered.sources[0];
+  let fail = -412, id = 9, change = false;
+  t.mock.method(globalThis, "fetch", async url => {
+    const ok = data => Response.json({ code: 0, data });
+    if (url.endsWith("/nav")) return ok({ isLogin: true, mid: 42 });
+    if (url.includes("/created/list")) return ok({ list: [{ id: 1, title: "Mine" }] });
+    if (url.includes("/collected/list")) {
+      if (change) api.storage.set("session", "other");
+      return Response.json({ code: fail });
+    }
+    const pn = Number(new URL(url).searchParams.get("pn"));
+    const medias = Array.from({ length: pn === 1 ? 20 : 1 }, (_, i) => ({ bvid: `BV${pn}${String(i).padStart(9, "0")}`, title: "Video" }));
+    return ok({ info: { id, title: "Series", media_count: 21 }, medias });
+  });
+  assert.deepEqual((await src.library.playlists()).map(p => p.id), ["fav.42.1"]);
+  fail = -101;
+  await assert.rejects(src.library.playlists(), { code: "AUTH_EXPIRED" });
+  await assert.rejects(src.playlist("follow.42.8"), { code: "INVALID_RESPONSE" });
+  id = 8;
+  const list = await src.playlist("follow.42.8");
+  assert.equal(list.tracks.length, 21);
+  assert.equal(list.tracks[20].id, "BV2000000000");
+  fail = -412;
+  change = true;
+  await assert.rejects(src.library.playlists(), { code: "UNAVAILABLE" });
 });
 
 test("mirrorhw prefers a same-quality alternative and remains usable alone", async (t) => {

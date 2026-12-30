@@ -57,9 +57,9 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.4.1",
+      "version": "1.5.0",
       "author": "Shizuku11451",
-      "description": "支持扫码登录、收藏夹与多 P 分页、关键词和 BV 号搜索、音乐视频推荐、视频评论与音频播放。",
+      "description": "支持扫码登录、自建收藏夹、我追的合集和收藏夹、多 P 分页、关键词和 BV 号搜索、音乐视频推荐、视频评论与音频播放。",
       "source": "bilibili",
       "icon": "icon.png",
       "path": "plugins/bilibili",
@@ -69,8 +69,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "c807fb7cc280a98f9fad05031b63153fb8e22ff92b98804da584397b3e9c22cb",
-        "index.js": "67a9a128b9d497e69b7aea7be723961a565075147f1228c02a05661ceeae0f47",
+        "plugin.json": "8c9ba73e41b36b2d803b1298e60863470636c49ac42d1cd7c90525f451a097c8",
+        "index.js": "c1be0966f18706c82e33e6b5a35bd7b1965426eb0641b9cd84afca6f0ac3de53",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [
