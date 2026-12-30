@@ -163,6 +163,7 @@ test("native QR login keeps the session for Bilibili API requests until sign-out
     code = value;
     assert.equal((await auth.qr.poll("key")).status, expected);
   }
+  await auth.qr.start();
   code = 0;
   await assert.rejects(auth.qr.poll("key"), /会话/);
   cookie = "SESSDATA=test%2Csession; Path=/; HttpOnly";
@@ -474,4 +475,28 @@ test("Bilibili continuation pages keep the first playable part when the host onl
   assert.equal(page.tracks[0].id, bvid + ".1");
   assert.equal(page.tracks[0].durationMs, 150000);
   assert.equal(page.nextCursor, "3");
+});
+
+test("QR approval arriving after logout or refresh cannot restore the previous session", async (t) => {
+  const { api, registered } = makeMockAPI();
+  const store = api.storage;
+  activate(api);
+  const { auth } = registered.sources[0];
+  let started, release;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("generate")) return Response.json({ code: 0, data: { qrcode_key: "key", url: "https://account.bilibili.com/" } });
+    started();
+    await new Promise(resolve => { release = resolve; });
+    return Response.json({ code: 0, data: { code: 0 } }, { headers: { "Set-Cookie": "SESSDATA=stale; Path=/" } });
+  });
+  for (const invalidate of [auth.signOut, auth.qr.start]) {
+    const { key } = await auth.qr.start();
+    const ready = new Promise(resolve => { started = resolve; });
+    const pending = auth.qr.poll(key);
+    await ready;
+    await invalidate();
+    release();
+    assert.equal((await pending).status, "expired");
+    assert.equal(store.size, 0);
+  }
 });

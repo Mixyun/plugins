@@ -17,7 +17,15 @@ function formatMs(ms, round = Math.round) {
   return minutes + ":" + String(seconds).padStart(2, "0");
 }
 
+function queueSpeed(track, state, settings) {
+  if (track.source === "spotify" && ["here", "connect"].includes(settings.spotifyPlayback)) return 1;
+  const preferred = track.episode ? settings.podcastSpeed : settings.songSpeed;
+  if (Number.isFinite(preferred) && preferred > 0) return preferred;
+  return Boolean(track.episode) === Boolean(state.track?.episode) && state.speed > 0 ? state.speed : 1;
+}
+
 function summary(api) {
+  const settings = api.settings?.get() || {};
   const state = api.player.state();
   const speed = state.speed > 0 ? state.speed : 1;
   const position = Number.isFinite(state.positionMs) ? state.positionMs : 0;
@@ -32,7 +40,7 @@ function summary(api) {
   if (hasNext) {
     for (let i = state.index + 1; i < state.queue.length; i++) {
       const duration = state.queue[i] && state.queue[i].durationMs;
-      if (Number.isFinite(duration) && duration > 0) queueLeft += duration;
+      if (Number.isFinite(duration) && duration > 0) queueLeft += duration / queueSpeed(state.queue[i], state, settings);
       else queueUnknown = true;
     }
   }
@@ -46,6 +54,7 @@ function summary(api) {
       : "";
   return {
     state,
+    zh: /^zh(?:-|$)/i.test(settings.locale || ""),
     trackLeft,
     queueLeft,
     queueUnknown,
@@ -56,18 +65,20 @@ function summary(api) {
 }
 
 function trackLeftLine(info) {
-  return info.trackLeft === null ? "Duration unknown" : formatMs(info.trackLeft) + " left";
+  if (info.trackLeft === null) return info.zh ? "时长未知" : "Duration unknown";
+  return info.zh ? `剩余 ${formatMs(info.trackLeft)}` : `${formatMs(info.trackLeft)} left`;
 }
 
 function queueLine(info) {
-  if (!info.hasNext) return "Last track in the queue";
-  if (!info.queueUnknown) return "Queue after this track: " + formatMs(info.queueLeft);
-  if (info.queueLeft > 0) {
-    return (
-      "Queue after this track: at least " + formatMs(info.queueLeft, Math.floor)
-    );
-  }
-  return "Queue after this track: unknown";
+  if (!info.hasNext) return info.zh ? "已是队列最后一首" : "Last track in the queue";
+  if (info.queueUnknown && !info.queueLeft) return info.zh ? "后续队列时长未知" : "Queue after this track: unknown";
+  const time = formatMs(info.queueLeft, info.queueUnknown ? Math.floor : Math.round);
+  if (info.zh) return `后续队列：${info.queueUnknown ? "至少 " : ""}${time}`;
+  return `Queue after this track: ${info.queueUnknown ? "at least " : ""}${time}`;
+}
+
+function emptyLine(info) {
+  return info.zh ? "当前没有正在播放的曲目" : "Nothing is playing.";
 }
 
 function mount(api, view, build) {
@@ -93,16 +104,19 @@ function mount(api, view, build) {
 }
 
 export default function activate(api) {
+  const zh = /^zh(?:-|$)/i.test(api.settings?.get().locale || "");
+  const label = zh ? "剩余时间" : "remaining time";
   api.commands.register({
     id: "announce",
-    title: "Remaining time: announce",
+    title: zh ? "显示剩余时间" : "Remaining time: announce",
     run: () => {
       const info = summary(api);
       if (!info.state.track) {
-        api.ui.toast("Nothing is playing.");
+        api.ui.toast(emptyLine(info));
         return;
       }
       api.ui.toast(
+        info.zh ? `当前曲目：${trackLeftLine(info)}。${queueLine(info)}。` :
         "Current track: " + trackLeftLine(info) + ". " + queueLine(info) + ".",
       );
     },
@@ -110,22 +124,22 @@ export default function activate(api) {
 
   api.ui.addSidebarItem({
     id: "page",
-    label: "remaining time",
+    label,
     icon,
     page: "remaining",
   });
 
   api.ui.addPage({
     name: "remaining",
-    title: "remaining time",
+    title: label,
     render(view) {
       const { text, heading, column } = api.ui;
       return mount(api, view, () => {
         const info = summary(api);
         if (!info.state.track) {
           return {
-            key: "empty",
-            elements: [text("Nothing is playing.", { size: "subtitle", tone: "muted" })],
+            key: emptyLine(info),
+            elements: [text(emptyLine(info), { size: "subtitle", tone: "muted" })],
           };
         }
         const current = trackLeftLine(info);
@@ -134,11 +148,11 @@ export default function activate(api) {
           key: info.title + "|" + info.artists + "|" + current + "|" + queue,
           elements: [
             column([
-              text(info.title || "Unknown track", { size: "subtitle" }),
+              text(info.title || (info.zh ? "未知曲目" : "Unknown track"), { size: "subtitle" }),
               info.artists ? text(info.artists, { tone: "muted" }) : null,
-              heading("Remaining"),
+              heading(info.zh ? "剩余时间" : "Remaining"),
               text(
-                current === "Duration unknown"
+                info.zh || info.trackLeft === null
                   ? current
                   : current + " in this track",
                 { size: "title", tone: "accent" },
@@ -153,15 +167,15 @@ export default function activate(api) {
 
   api.ui.addWidget({
     id: "remaining",
-    title: "remaining time",
+    title: label,
     render(view) {
       const { text } = api.ui;
       return mount(api, view, () => {
         const info = summary(api);
         if (!info.state.track) {
           return {
-            key: "empty",
-            elements: [text("Nothing is playing.", { size: "small", tone: "muted" })],
+            key: emptyLine(info),
+            elements: [text(emptyLine(info), { size: "small", tone: "muted" })],
           };
         }
         const current = trackLeftLine(info);

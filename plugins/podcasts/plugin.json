@@ -1,7 +1,7 @@
 {
   "id": "podcasts",
   "name": "播客",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Mixyun",
   "description": "从已安装的 YouTube Music 和 Spotify 音源搜索节目与单集，继续上次收听。",
   "source": "podcasts",

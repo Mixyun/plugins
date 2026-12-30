@@ -5,7 +5,7 @@
     {
       "id": "remaining-time",
       "name": "Remaining Time",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Shizuku11451",
       "description": "在播放页和侧边栏显示当前曲目与队列的剩余时间。",
       "icon": "icon.png",
@@ -16,8 +16,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "b1a8cd8bae4c9fce3c827392fee0d0d4392edd0f7eddba380895741c5551de09",
-        "index.js": "a1f3d80f7e6a79b25441eeb57bb7a71316b787a3c91e9aaeb2de48c512f00ac8",
+        "plugin.json": "562d956744826b5bf6151325a883b53c187aa3ef4c3a4ce7f0a386483b8cf3f0",
+        "index.js": "b310cdbdaf2721e736adec41c8aece4c171ddac8ea0212d986950bf1d238ce99",
         "icon.png": "ad9a557b86eb8fce17013c8f4483fc6ed0918c171adbec5b73508d4c99c8ed8c"
       },
       "permissions": [
@@ -28,7 +28,7 @@
     {
       "id": "kugou",
       "name": "酷狗音乐",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "author": "Shizuku11451",
       "description": "接入酷狗音乐扫码登录、搜索分页、歌曲资料、跨音源同步歌词、最新评论、按账号权限播放与漫游。",
       "source": "kugou",
@@ -40,8 +40,8 @@
         "icon.jpg"
       ],
       "checksums": {
-        "plugin.json": "2a82ee212dc4620674e80393a2301ffdf743835b7ba4a15ca28f7b1d5c67a512",
-        "index.js": "1cf1d9ca3f3dc2767020cc6f569e87f86d8a591a00d390212a6bc8e0b7fa1791",
+        "plugin.json": "d16eb326f2e0d503df9da9c423c56d52cfd69e86e2a030f7eb6b58424845cfd6",
+        "index.js": "ca17ce8f5296239318c60995af7269d810b0403a94c8b97ef498d7b4d2c351eb",
         "icon.jpg": "9ddb0559a7d73e9c7986cc9e0af0edd9156c0de267536b623dee15d81e4ec024"
       },
       "permissions": [
@@ -80,7 +80,7 @@
     {
       "id": "bilibili",
       "name": "哔哩哔哩",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "author": "Shizuku11451",
       "description": "支持扫码登录、收藏夹与多 P 分页、关键词和 BV 号搜索、音乐视频推荐、视频评论与音频播放。",
       "source": "bilibili",
@@ -92,8 +92,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "5034a2f903189679201fe042e4e0e7ddd55d8689817181a909291c8de79734aa",
-        "index.js": "bf51fcc6cd52dfcf5318ff4a0ce3225bafe9869bf994c6075e318a82cc7fc24d",
+        "plugin.json": "c807fb7cc280a98f9fad05031b63153fb8e22ff92b98804da584397b3e9c22cb",
+        "index.js": "67a9a128b9d497e69b7aea7be723961a565075147f1228c02a05661ceeae0f47",
         "icon.png": "dbbe017855d76f8aae51515899a2a1a37d795bbf2b2b639824f4786bcd3d73ea"
       },
       "permissions": [
@@ -106,7 +106,7 @@
     {
       "id": "netease",
       "name": "网易云音乐",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "author": "Shizuku11451",
       "description": "接入网易云音乐歌曲与歌单搜索、歌手全部作品、专辑、每日推荐、歌词、音质选择、评论、漫游、扫码登录及收藏管理。",
       "source": "netease",
@@ -118,8 +118,8 @@
         "icon.png"
       ],
       "checksums": {
-        "plugin.json": "001ec438d376197d545d61bb9cdc235f7f38c5b11e7bd61bb1e1fa6806c4e9fa",
-        "index.js": "afa8184798f562c17a8c0387194578164908452d4fc813a6d42c09873a7c7fa6",
+        "plugin.json": "097ca7e2b4fcd907b2c340452ad5690abaded7dcc0d4103000051f862ea08135",
+        "index.js": "d096767f322f8d7e33330985b25e0f9c7d5545cadf838e1ee169ebf2de9d410f",
         "icon.png": "f568a336582a0912f9d5296de0f7821885b9abd0598b996456e02648de9a88eb"
       },
       "permissions": [
@@ -133,7 +133,7 @@
     {
       "id": "spotify",
       "name": "Spotify",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Mixyun",
       "description": "搜索歌曲、艺人和歌单，使用 Spotify 设备播放或通过 YouTube Music 匹配。",
       "source": "spotify",
@@ -148,8 +148,8 @@
       ],
       "path": "plugins/spotify",
       "checksums": {
-        "plugin.json": "30aa512accdb27294d70f41b25db4ca0806a8d0418f212d1e0345a91be4142c2",
-        "index.js": "10db670dc7832b8d212424179e7628c83d13d1c483ee004d5b7eafa6b5ac834a",
+        "plugin.json": "e8b940403fbc73312a9771eed0b0bb462a5d580d257e469ed16246c9c85710d1",
+        "index.js": "ebd3fb278bc22c6c32ad0dd10552e97550b51c3712b840b27176ee41bbbaa8f8",
         "icon.png": "1e9c58673f34de078bb4dca1553b5e1e97b0630ce752cd8eb38a52081fe4e425"
       },
       "icon": "icon.png"
@@ -181,7 +181,7 @@
     {
       "id": "youtube",
       "name": "YouTube",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Mixyun",
       "description": "搜索 YouTube 网站的视频、现场演出和直播。",
       "source": "youtube",
@@ -196,8 +196,8 @@
       ],
       "path": "plugins/youtube",
       "checksums": {
-        "plugin.json": "7a44aecbbaa01512efbbcf46cd6bb7b0a56929a23ece161479f1485dcffffe1f",
-        "index.js": "9e4fbe14af00833c9513a2967758e9586863e14de65273f9e79cb355b40dad87",
+        "plugin.json": "b15dfa8df4cbdfa17545d78452827df9653b3bc21db648b997df103ea5b6bee9",
+        "index.js": "7b0f54bbc26247c21797dedbd8b12cf33cc3749b39839f22b889ef39d9ca12c0",
         "icon.png": "fc32cd440cba6560598d633b74c427af47888e59129f87ebd3c829a338edc3a0"
       },
       "icon": "icon.png"
@@ -229,7 +229,7 @@
     {
       "id": "jellyfin",
       "name": "Jellyfin",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Mixyun",
       "description": "在选定的音乐库中搜索和播放歌曲，浏览个人歌单。",
       "source": "jellyfin",
@@ -244,8 +244,8 @@
       ],
       "path": "plugins/jellyfin",
       "checksums": {
-        "plugin.json": "e4cb50042f226942f9c579289e9f49b3038b36e385e952499d60dde041e496ce",
-        "index.js": "ff2dc24c05896acc285df0798414a8546e8b9e538bc48c96b23460a50658ca48",
+        "plugin.json": "5c68dbf0e6977fee3188e8d76ba6b0946db5f4c3feff4494a32f3a357702a137",
+        "index.js": "5fd5320c4ce22981a993cf2ae2c0118a17e6f8a3af74b007be53794e0397dca8",
         "icon.png": "039de14d431a25f187c43955a79433f8ff47bbc788dd001897c2855a4d62fca9"
       },
       "icon": "icon.png"
@@ -301,7 +301,7 @@
     {
       "id": "podcasts",
       "name": "播客",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Mixyun",
       "description": "从已安装的 YouTube Music 和 Spotify 音源搜索节目与单集，继续上次收听。",
       "source": "podcasts",
@@ -316,8 +316,8 @@
       ],
       "path": "plugins/podcasts",
       "checksums": {
-        "plugin.json": "9174a5297f1a8e64f54441f32dccd002c336072bbbb7ea0f2b3f456e6f82344d",
-        "index.js": "f5588cad04a7a8b188ffcfe87134755f8ffa49dce86d9042f7c0987137c0179a",
+        "plugin.json": "45a18c17dccc1bf190f8a8ef7b04943c5ea8a3ee8f8230df12a5cc823be97580",
+        "index.js": "9c928606bacc0a1bfa21de80080f9f8dd5168e8a1c10d151ae500a5711870ce8",
         "icon.png": "26f752f6b9ad31698bbf67a8a853a24fa5308cce1e6b3373253c96e28096e070"
       },
       "icon": "icon.png"

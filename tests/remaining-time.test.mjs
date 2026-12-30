@@ -13,13 +13,14 @@ const { default: activate } = await import(
   "data:text/javascript;base64," + Buffer.from(source).toString("base64")
 );
 
-function harness() {
+function harness(settings = {}) {
   let state;
   let page;
   let widget;
   let command;
   const toasts = [];
   const api = {
+    settings: { get: () => settings },
     player: {
       state: () => state,
       on: () => () => {},
@@ -131,4 +132,24 @@ test("known durations keep the remaining-time display", () => {
   assert.match(app.renderPage(), /0:45 left in this track/);
   assert.match(app.renderPage(), /Queue after this track: 0:30/);
   assert.match(app.renderWidget(), /0:45 left/);
+});
+
+test("queue uses song, podcast and device speeds independently", () => {
+  const app = harness({ songSpeed: 2, podcastSpeed: 1.5, spotifyPlayback: "connect" });
+  const song = { durationMs: 120000 };
+  app.setState({ track: song, durationMs: 120000, speed: 2, index: 0,
+    queue: [song, song, { ...song, episode: {} }, { ...song, source: "spotify" }] });
+  assert.equal(app.announce(), "Current track: 1:00 left. Queue after this track: 4:20.");
+});
+
+test("Chinese remaining time uses current speed when settings have no speed", () => {
+  const app = harness({ locale: "zh-Hans" });
+  app.setState({});
+  assert.equal(app.announce(), "当前没有正在播放的曲目");
+  const song = { title: "测试", durationMs: 120000 };
+  app.setState({ track: song, durationMs: 120000, speed: 2, index: 0, queue: [song, song] });
+  for (const text of [app.renderPage(), app.renderWidget(), app.announce()]) {
+    assert.match(text, /剩余 1:00/);
+    assert.match(text, /后续队列：1:00/);
+  }
 });

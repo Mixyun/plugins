@@ -1067,3 +1067,26 @@ test("NetEase LRC accepts colon millisecond separators", async (t) => {
     { timeMs: 5440, text: "私の気持ちを送信中...", translation: "正在发送我的心意..." },
   ]);
 });
+
+test("QR approval arriving after logout or refresh cannot restore the previous session", async (t) => {
+  const { api, registered, store } = makeMockAPI();
+  activate(api);
+  const { auth } = registered.sources[0];
+  let started, release;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/unikey")) return jsonResponse({ code: 200, unikey: "key" });
+    started();
+    await new Promise(resolve => { release = resolve; });
+    return jsonResponse({ code: 803 }, { "Set-Cookie": ["MUSIC_U=stale; Path=/"] });
+  });
+  for (const invalidate of [auth.signOut, auth.qr.start]) {
+    const { key } = await auth.qr.start();
+    const ready = new Promise(resolve => { started = resolve; });
+    const pending = auth.qr.poll(key);
+    await ready;
+    await invalidate();
+    release();
+    assert.equal((await pending).status, "expired");
+    assert.equal(store.size, 0);
+  }
+});

@@ -24,6 +24,8 @@ function track(item) {
 }
 
 function catalog({ page, user }) {
+  const mine = p => Boolean(user && p.owner?.id === user);
+  const editable = p => mine(p) || Boolean(user && p.collaborative);
   return {
     tracks: items(page.tracks).filter(t => !t.is_local && (!t.type || t.type === "track")).map(track),
     albums: items(page.albums).map(a => ({
@@ -34,10 +36,10 @@ function catalog({ page, user }) {
     artists: items(page.artists).map(a => ({
       ...entry(a), name: a.name, subtitle: (a.genres || []).join(", "),
     })),
-    playlists: items(page.playlists).filter(p => user && (p.owner?.id === user || p.collaborative))
+    playlists: items(page.playlists).filter(p => p.public === true || editable(p))
       .map(p => ({
         ...entry(p), title: p.name, description: p.description, owner: p.owner?.display_name,
-        editable: true, mine: p.owner?.id === user, collaborative: p.collaborative,
+        editable: editable(p), mine: mine(p), collaborative: p.collaborative,
         trackCount: p.items?.total ?? p.tracks?.total ?? 0,
         privacy: p.public == null ? undefined : p.public ? "public" : "private",
       })),

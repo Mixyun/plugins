@@ -1,6 +1,7 @@
 function track(item, library, server) {
-  const names = (item.Artists || []).map(name => name.trim()).filter(Boolean);
-  if (!names.length && item.AlbumArtist?.trim()) names.push(item.AlbumArtist.trim());
+  const artists = Array.isArray(item.Artists) ? item.Artists : [];
+  const names = artists.filter(name => typeof name === "string").map(name => name.trim()).filter(Boolean);
+  if (!names.length && typeof item.AlbumArtist === "string" && item.AlbumArtist.trim()) names.push(item.AlbumArtist.trim());
   return {
     id: "jf:" + [server, library, item.Id].filter(Boolean).join("."),
     source: "jellyfin",
@@ -22,7 +23,7 @@ export default function activate(api) {
       case "browse":
         return { limit: Math.min(input.limit || 100, 100) };
       case "results":
-        return { tracks: input.items.filter(item => item.Id && item.Name)
+        return { tracks: (input.items || []).filter(item => item?.Id && item.Name)
           .map(item => track(item, input.library, input.server)) };
       case "resolve":
         if (!/^jf:[^.]+[.](?:[^.]+[.])?[^.]+$/.test(input.id)) throw new Error("Invalid Jellyfin item");

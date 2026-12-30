@@ -8,8 +8,8 @@ export default function activate(api) {
         return requests;
       }
       case "results": {
-        const seen = new Set();
         function unique(entries) {
+          const seen = new Set();
           return (entries || []).filter(item => {
             if (!item?.id || seen.has(item.id)) return false;
             seen.add(item.id);
@@ -18,7 +18,7 @@ export default function activate(api) {
         }
         return {
           podcasts: unique(input.podcasts),
-          episodes: unique(input.episodes).filter(t => t.episode),
+          episodes: unique(input.episodes?.filter(t => t?.episode)),
         };
       }
       case "resolve":
