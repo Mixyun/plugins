@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+const firstPlugin = readJSON(path.join(root, "registry.json")).plugins[0].path;
+
 function fixture(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "mixyun-registry-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -107,8 +109,8 @@ test("rejects falsy registry JSON values", (t) => {
 
 test("rejects a falsy manifest even when its checksum matches", (t) => {
   const dir = fixture(t);
-  writeFileSync(path.join(dir, "plugins/remaining-time/plugin.json"), "null");
-  syncChecksum(dir, "plugins/remaining-time/plugin.json");
+  writeFileSync(path.join(dir, `${firstPlugin}/plugin.json`), "null");
+  syncChecksum(dir, `${firstPlugin}/plugin.json`);
   const result = validate(dir);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /plugin\.json: must be a non-empty JSON object/);
@@ -116,11 +118,11 @@ test("rejects a falsy manifest even when its checksum matches", (t) => {
 
 test("rejects string permissions even when both sides match", (t) => {
   const dir = fixture(t);
-  const manifestPath = path.join(dir, "plugins/remaining-time/plugin.json");
+  const manifestPath = path.join(dir, `${firstPlugin}/plugin.json`);
   const manifest = readJSON(manifestPath);
   manifest.permissions = "playback";
   writeJSON(manifestPath, manifest);
-  syncChecksum(dir, "plugins/remaining-time/plugin.json");
+  syncChecksum(dir, `${firstPlugin}/plugin.json`);
   const registryPath = path.join(dir, "registry.json");
   const registry = readJSON(registryPath);
   registry.plugins[0].permissions = "playback";
@@ -148,11 +150,11 @@ test("counts the name limit in UTF-8 bytes", (t) => {
   ]) {
     const dir = fixture(t);
     const name = "糖".repeat(count);
-    const manifestPath = path.join(dir, "plugins/remaining-time/plugin.json");
+    const manifestPath = path.join(dir, `${firstPlugin}/plugin.json`);
     const manifest = readJSON(manifestPath);
     manifest.name = name;
     writeJSON(manifestPath, manifest);
-    syncChecksum(dir, "plugins/remaining-time/plugin.json");
+    syncChecksum(dir, `${firstPlugin}/plugin.json`);
     const registryPath = path.join(dir, "registry.json");
     const registry = readJSON(registryPath);
     registry.plugins[0].name = name;
@@ -170,7 +172,7 @@ test("counts the name limit in UTF-8 bytes", (t) => {
 test("rejects files larger than 8 MB", (t) => {
   const dir = fixture(t);
   writeFileSync(
-    path.join(dir, "plugins/remaining-time/index.js"),
+    path.join(dir, `${firstPlugin}/index.js`),
     Buffer.alloc(8 * 1024 * 1024 + 1),
   );
   const result = validate(dir);
