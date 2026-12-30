@@ -154,106 +154,73 @@ function parseLRC(lrcText, transText) {
   };
 }
 
-const LOGIN = "https://ssl.ptlogin2.qq.com/";
-const LOGIN_REFERER = "https://xui.ptlogin2.qq.com/";
-const JUMP = "https://graph.qq.com/oauth2.0/login_jump";
 let storage;
-let pendingKey;
+let pendingQR;
 
-function form(fields) {
-  return Object.entries(fields).map(([name, value]) => name + "=" + encodeURIComponent(value)).join("&");
+function closeQR() {
+  pendingQR = undefined;
+  if (typeof qqMusicQR === "function") qqMusicQR("close");
 }
 
-function queryValue(url, name) {
-  const pair = url.split(/[?&#]/).find((part) => part.startsWith(name + "="));
-  return pair ? decodeURIComponent(pair.slice(name.length + 1)) : "";
-}
-
-function cookies(response) {
-  const result = Object.create(null);
-  for (const line of response.headers.getSetCookie()) {
-    const match = /^([\w-]+)=([^;\s]+)/.exec(line);
-    if (match) result[match[1]] = match[2];
+async function loginRequest(comm, method, param) {
+  const module = method === "GetSession" ? "music.getSession.session" : "music.login.LoginServer";
+  const result = await postGateway({ comm, req: { module, method, param } });
+  if (result.code !== 0 || result.req?.code !== 0 || !result.req.data) {
+    throw new Error(`QQ 音乐扫码登录失败 (${method})`);
   }
-  return result;
-}
-
-function hash33(value, seed) {
-  for (let i = 0; i < value.length; i++) seed = (seed * 33 + value.charCodeAt(i)) & 0x7fffffff;
-  return seed;
+  return result.req.data;
 }
 
 async function startQR() {
-  pendingKey = undefined;
-  const query = form({ appid: 716027609, e: 2, l: "M", s: 3, d: 72, v: 4, t: Date.now(), daid: 383, pt_3rd_aid: 100497308 });
-  const response = await fetch(LOGIN + "ptqrshow?" + query, { redirect: "manual", headers: { Referer: LOGIN_REFERER } });
-  const key = cookies(response).qrsig;
-  if (!response.ok || !key) throw new Error("QQ 登录二维码获取失败");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > 32768 || bytes[0] !== 137 || bytes[1] !== 80) throw sourceError("INVALID_RESPONSE", "QQ 登录二维码格式异常");
-  pendingKey = key;
-  return { key, png: btoa(String.fromCharCode(...bytes)) };
+  if (typeof qqMusicQR !== "function") throw new Error("请更新 Mixyun 以使用 QQ 音乐 App 扫码登录");
+  closeQR();
+  const comm = { format: "json", ct: 11, cv: 14090008, v: 14090008, chid: "10003505", tmeAppID: "qqmusic", tmeLoginType: 2, qq: "0", authst: "" };
+  const attempt = pendingQR = { comm, scanned: false };
+  const { session } = await loginRequest(comm, "GetSession", { uid: "", vkey: 0, caller: 0 });
+  if (!session?.uid || !session.sid) throw new Error("QQ 音乐登录会话获取失败");
+  Object.assign(comm, { uid: session.uid, sid: session.sid });
+  const { qrcodeID: key, qrcode } = await loginRequest({ ...comm, ct: 23, cv: 0 }, "CreateQRCode", {
+    tmeAppID: comm.tmeAppID, ct: comm.ct, cv: comm.cv,
+  });
+  const png = String(qrcode || "").replace(/^data:image\/png;base64,/, "");
+  if (!key || png.length > 43692 || !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png)) {
+    throw sourceError("INVALID_RESPONSE", "QQ 音乐二维码格式异常");
+  }
+  if (pendingQR !== attempt) throw new Error("二维码已更新");
+  await qqMusicQR("start", key);
+  if (pendingQR !== attempt) throw new Error("二维码已更新");
+  attempt.key = key;
+  return { key, png };
 }
 
-async function exchange(jump, state) {
-  const uin = queryValue(jump, "uin");
-  const ptsigx = queryValue(jump, "ptsigx");
-  if (!/^[1-9]\d*$/.test(uin) || !ptsigx) throw new Error("QQ 扫码确认信息缺失");
-  const check = await fetch("https://ssl.ptlogin2.graph.qq.com/check_sig?" + form({
-    uin, ptsigx, pttype: 1, service: "ptqrlogin", nodirect: 0, s_url: JUMP,
-    ptlang: 2052, ptredirect: 100, aid: 716027609, daid: 383, pt_login_type: 3, pt_3rd_aid: 100497308,
-  }), { redirect: "manual", headers: { Referer: LOGIN_REFERER } });
-  const jar = cookies(check);
-  if (!jar.p_skey) throw new Error("QQ 登录确认失败");
-  const cookie = Object.entries(jar).map(([name, value]) => `${name}=${value}`).join("; ");
-  const response = await fetch("https://graph.qq.com/oauth2.0/authorize", {
-    method: "POST", redirect: "manual",
-    headers: { Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded", Referer: JUMP },
-    body: form({
-      response_type: "code", client_id: 100497308, scope: "get_user_info", state,
-      redirect_uri: "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/",
-      from_ptlogin: 1, src: 1, update_auth: 1, g_tk: hash33(jar.p_skey, 5381), auth_time: Date.now(),
-    }),
-  });
-  const location = response.headers.get("location") || "";
-  const code = queryValue(location, "code");
-  if (!location.startsWith("https://y.qq.com/portal/wx_redirect.html?") || !code || queryValue(location, "state") !== state) {
-    throw new Error("QQ 音乐授权未完成");
+async function pollQR(key) {
+  const attempt = pendingQR;
+  if (!key || key !== attempt?.key) return { status: "expired" };
+  const event = qqMusicQR("poll", key);
+  if (event?.type === "scanned") attempt.scanned = true;
+  if (event === undefined || event?.type === "scanned") {
+    return attempt.scanned ? { status: "confirm", message: "请在 QQ 音乐 App 中确认登录" }
+      : { status: "waiting", message: "请使用 QQ 音乐 App 扫码" };
   }
-  const data = await gatewayRequest("QQConnectLogin.LoginServer", "QQLogin", { code });
-  const session = { uin: String(data.str_musicid || data.musicid), key: data.musickey, euin: data.encryptUin };
+  if (event?.type !== "cookies") {
+    closeQR();
+    return { status: "expired", message: event?.type === "canceled" ? "已取消登录" : "二维码已失效，请刷新" };
+  }
+  const cookies = JSON.parse(event.payload).cookies;
+  const value = (name) => cookies?.[name]?.value ?? cookies?.[name];
+  const musicid = Number(value("qqmusic_uin"));
+  const token = value("qqmusic_key");
+  if (!Number.isSafeInteger(musicid) || musicid <= 0 || typeof token !== "string" || !token) throw new Error("QQ 音乐授权信息缺失");
+  const data = await loginRequest({ ...attempt.comm, tmeLoginType: 6 }, "Login", { musicid, qrCodeID: key, token });
+  const session = { uin: String(data.str_musicid || data.musicid), key: data.musickey || data.qm_keyst, euin: data.encryptUin,
+    loginType: Number(data.loginType ?? data.tmeLoginType) === 1 || data.musickey?.startsWith("W_X") ? 1 : 2 };
   if (!validSession(session) || !(await profile(session)).signedIn) throw new Error("QQ 音乐账号验证失败");
-  return session;
-}
-
-async function pollQR(key, crypto) {
-  if (!key || key !== pendingKey) return { status: "expired" };
-  const query = form({
-    u1: JUMP, ptqrtoken: hash33(key, 0), ptredirect: 0, h: 1, t: 1, g: 1, from_ui: 1, ptlang: 2052,
-    action: `0-0-${Date.now()}`, js_ver: 20102616, js_type: 1, pt_uistyle: 40, aid: 716027609,
-    daid: 383, pt_3rd_aid: 100497308, has_onekey: 1,
-  });
-  const response = await fetch(LOGIN + "ptqrlogin?" + query, {
-    redirect: "manual", headers: { Referer: LOGIN_REFERER, Cookie: "qrsig=" + key },
-  });
-  const match = /^ptuiCB\('(\d+)','\d+','([^']*)'/.exec((await response.text()).trim());
-  if (!response.ok || !match) throw new Error("QQ 扫码状态异常");
-  switch (match[1]) {
-    case "66": return { status: "waiting", message: "请使用手机 QQ 扫码" };
-    case "67": return { status: "confirm" };
-    case "65": case "68": return { status: "expired" };
-    case "0": {
-      const state = Array.from(crypto.randomBytes(16), (b) => b.toString(16).padStart(2, "0")).join("");
-      const session = await exchange(match[2], state);
-      if (pendingKey !== key) return { status: "expired" };
-      pendingKey = undefined;
-      clearLiked();
-      clearPlaylists();
-      await storage.set("session", JSON.stringify(session));
-      return { status: "signedIn" };
-    }
-    default: throw new Error("QQ 扫码登录失败");
-  }
+  if (pendingQR !== attempt) return { status: "expired" };
+  closeQR();
+  clearLiked();
+  clearPlaylists();
+  await storage.set("session", JSON.stringify(session));
+  return { status: "signedIn" };
 }
 
 function validSession(session) {
@@ -468,7 +435,7 @@ function sourceError(code, message) {
 async function postGateway(body, session) {
   const headers = {};
   if (session) {
-    Object.assign(body.comm, { uin: session.uin, authst: session.key, tmeLoginType: 2 });
+    Object.assign(body.comm, { uin: session.uin, authst: session.key, tmeLoginType: session.loginType === 1 ? 1 : 2 });
     headers.Cookie = `uin=${session.uin}; qqmusic_uin=${session.uin}; qqmusic_key=${session.key}`;
   }
   const res = await fetch(GATEWAY_URL, {
@@ -969,12 +936,12 @@ export default function activate(api) {
     auth: {
       status: async () => profile(await currentSession()),
       signOut: () => {
-        pendingKey = undefined;
+        closeQR();
         clearLiked();
         clearPlaylists();
         return storage.delete("session");
       },
-      qr: { start: startQR, poll: (key) => pollQR(key, api.crypto) },
+      qr: { start: startQR, poll: pollQR },
     },
     library: { playlists: async () => playlists(await currentSession()), liked: () => openPlaylist(), likedPage },
     home,
