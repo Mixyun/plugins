@@ -1,9 +1,9 @@
 {
   "id": "qqmusic",
   "name": "QQ 音乐",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "author": "Shizuku11451",
-  "description": "接入 QQ 音乐搜索、专辑、歌手全部作品、猜你喜欢、相似歌曲、扫码登录、歌单与收藏分页、播放、歌词和评论。",
+  "description": "接入 QQ 音乐搜索、专辑、歌手全部作品、猜你喜欢、相似歌曲、QQ 音乐 App 扫码登录、歌单与收藏分页、播放、歌词和评论。",
   "source": "qqmusic",
   "icon": "icon.jpg",
   "main": "index.js",

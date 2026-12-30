@@ -172,7 +172,12 @@ test("qqmusic plugin searches, resolves playback and decodes lyrics", async () =
 
 test("QQ login verifies the account before saving, loads liked songs and keeps credentials off the CDN", async (t) => {
   const { api, registered } = makeMockAPI();
-  api.crypto = { randomBytes: (size) => new Uint8Array(size) };
+  const events = [];
+  globalThis.qqMusicQR = (op, key) => {
+    if (op !== "close") assert.equal(key, "qr-id");
+    if (op === "poll") return events.shift();
+  };
+  t.after(() => { delete globalThis.qqMusicQR; });
   activate(api);
   const source = registered.sources[0];
   const { auth } = source;
@@ -180,20 +185,17 @@ test("QQ login verifies the account before saving, loads liked songs and keeps c
   let verified = false;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(options.redirect, "manual");
-    if (url.includes("/ptqrshow?")) return new Response(new Uint8Array([137, 80]), { headers: { "Set-Cookie": "qrsig=qr" } });
-    if (url.includes("/ptqrlogin?")) {
-      assert.equal(options.headers.Cookie, "qrsig=qr");
-      return new Response("ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?uin=42&ptsigx=ok','0','','')");
-    }
-    if (url.includes("/check_sig?")) return new Response(null, { status: 302, headers: { "Set-Cookie": "p_skey=sample" } });
-    if (url.endsWith("/authorize")) {
-      const state = new URLSearchParams(options.body).get("state");
-      return new Response(null, { status: 302, headers: { Location: `https://y.qq.com/portal/wx_redirect.html?code=ok&state=${state}` } });
-    }
     assert.equal(url, "https://u.y.qq.com/cgi-bin/musicu.fcg");
     const body = JSON.parse(options.body);
     const reply = (data) => Response.json({ code: 0, req: { code: 0, data } });
-    if (body.req?.method === "QQLogin") return reply({ musicid: 42, musickey: "sample" });
+    if (body.req?.method === "GetSession") return reply({ session: { uid: "uid", sid: "sid" } });
+    if (body.req?.method === "CreateQRCode") return reply({ qrcodeID: "qr-id", qrcode: "data:image/png;base64,iVBORw0KGgo=" });
+    if (body.req?.method === "Login") {
+      assert.equal(body.comm.sid, "sid");
+      assert.equal(body.comm.tmeLoginType, 6);
+      assert.deepEqual(body.req.param, { musicid: 42, qrCodeID: "qr-id", token: "temporary" });
+      return reply({ musicid: 42, musickey: "sample" });
+    }
     assert.equal(body.comm.authst, "sample");
     if (body.req_1) {
       assert.equal(body.req_1.param.loginflag, 1);
@@ -210,11 +212,25 @@ test("QQ login verifies the account before saving, loads liked songs and keeps c
       default: assert.fail(body.req.method);
     }
   });
+  for (const type of ["canceled", "timeout"]) {
+    const qr = await auth.qr.start();
+    events.push({ type });
+    assert.equal((await auth.qr.poll(qr.key)).status, "expired");
+    assert.equal(api.storage.size, 0);
+  }
   const qr = await auth.qr.start();
-  assert.ok(qr.png);
+  assert.equal(qr.png, "iVBORw0KGgo=");
+  assert.match((await auth.qr.poll(qr.key)).message, /QQ 音乐 App/);
+  events.push({ type: "scanned" });
+  assert.equal((await auth.qr.poll(qr.key)).status, "confirm");
+  assert.equal((await auth.qr.poll(qr.key)).status, "confirm");
+  const approved = { type: "cookies", payload: JSON.stringify({ cookies: { qqmusic_uin: { value: "42" }, qqmusic_key: { value: "temporary" } } }) };
+  events.push(approved);
   await assert.rejects(auth.qr.poll(qr.key), /验证失败/);
   assert.equal(api.storage.size, 0);
   verified = true;
+  await auth.qr.start();
+  events.push(approved);
   assert.equal((await auth.qr.poll(qr.key)).status, "signedIn");
   assert.equal((await auth.status()).name, "Listener");
   assert.equal((await auth.status()).id, "42");
