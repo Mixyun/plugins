@@ -102,3 +102,38 @@ test("Podcasts queries available services and removes duplicate episodes", async
   assert.deepEqual(call("results", { episodes: [ep, ep, { id: "sp:t" }] }).episodes, [ep]);
   assert.equal(call("resolve", ep), "spotify");
 });
+
+test("public Spotify playlists appear without granting write access", async () => {
+  const call = await provider("spotify");
+  const items = [true, false, null].map((value, i) => ({ id: String(i), name: "List", public: value, owner: { id: "other" } }));
+  const page = { playlists: { items } };
+  for (const user of ["me", ""]) {
+    const { playlists } = call("results", { page, user });
+    assert.deepEqual(playlists.map(p => [p.id, p.editable, p.mine]), [["sp:0", false, false]]);
+  }
+});
+
+test("YouTube parses abbreviated, grouped and localized view counts", async () => {
+  const call = await provider("youtube");
+  const counts = ["905M views", "1.2K views", "1,234,567 views", "1.5B views", "3.2万次观看", "39 watching", "No views"];
+  const contents = counts.map((simpleText, i) => ({ videoRenderer: {
+    videoId: String(i), title: { simpleText: "Sample" }, viewCountText: { simpleText },
+  } }));
+  const { videos } = call("results", [{ itemSectionRenderer: { contents } }]);
+  assert.deepEqual(videos.map(v => v.plays), [905000000, 1200, 1234567, 1500000000, 32000, 0, 0]);
+});
+
+test("Jellyfin skips malformed artists and uses the album artist if needed", async () => {
+  const call = await provider("jellyfin");
+  const items = [null, { Id: "a", Name: "A", Artists: [null, " X ", 2] },
+    { Id: "b", Name: "B", Artists: [null], AlbumArtist: " Y " }];
+  assert.deepEqual(call("results", { items }).tracks.map(t => t.artists), [[{ name: "X" }], [{ name: "Y" }]]);
+});
+
+test("invalid episodes and shows cannot hide a valid episode with the same ID", async () => {
+  const call = await provider("podcasts");
+  const show = { id: "sp:e" };
+  const episode = { ...show, episode: {} };
+  assert.deepEqual(call("results", { podcasts: [show], episodes: [null, show, episode, episode] }),
+    { podcasts: [show], episodes: [episode] });
+});

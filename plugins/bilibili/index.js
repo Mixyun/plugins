@@ -191,23 +191,41 @@ async function favoriteBatch(id, state, limit) {
   return { header, tracks, next };
 }
 
+// Only the latest challenge can commit a session. Order storage writes so
+// signing out while a previous write is in flight always wins.
+let pendingQR;
+let sessionWrite = Promise.resolve();
+
+function writeSession(change) {
+  const next = sessionWrite.then(change);
+  sessionWrite = next.catch(() => {});
+  return next;
+}
+
 async function startQR() {
+  const attempt = pendingQR = {};
   const { data } = await requestJSON(QR_BASE + "generate");
   if (!data || !data.qrcode_key || !data.url) throw new Error("哔哩哔哩未返回登录二维码");
-  return { key: data.qrcode_key, url: data.url };
+  if (attempt !== pendingQR) throw new Error("二维码已更新");
+  attempt.key = data.qrcode_key;
+  return { key: attempt.key, url: data.url };
 }
 
 async function pollQR(key) {
+  const attempt = pendingQR;
+  if (!key || attempt?.key !== key) return { status: "expired" };
   const { data, headers } = await requestJSON(QR_BASE + "poll?qrcode_key=" + encodeURIComponent(key));
+  if (pendingQR !== attempt) return { status: "expired" };
   switch (data.code) {
     case 86101: return { status: "waiting" };
     case 86090: return { status: "confirm" };
-    case 86038: return { status: "expired" };
+    case 86038: pendingQR = null; return { status: "expired" };
     case 0: {
       for (const cookie of headers.getSetCookie()) {
         const match = /^SESSDATA=([^;\s]+)/.exec(cookie);
         if (match) {
-          await storage.set("session", match[1]);
+          pendingQR = null;
+          await writeSession(() => storage.set("session", match[1]));
           resetLists();
           return { status: "signedIn" };
         }
@@ -609,6 +627,7 @@ async function resolveBilibili(track, options) {
 }
 
 export default function activate(api) {
+  pendingQR = null;
   storage = api.storage;
   resetLists();
   const offSource = api.sources.register({
@@ -618,7 +637,11 @@ export default function activate(api) {
     selectQuality: true,
     auth: {
       status: account,
-      signOut: () => { resetLists(); return storage.delete("session"); },
+      signOut: () => {
+        pendingQR = null;
+        resetLists();
+        return writeSession(() => storage.delete("session"));
+      },
       qr: { start: startQR, poll: pollQR },
     },
     library: { playlists: folders },

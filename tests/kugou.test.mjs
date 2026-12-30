@@ -146,6 +146,12 @@ test("QR session checks paid recordings and never forwards credentials to audio 
     if (request.pathname.endsWith("/get_userinfo_qrcode")) {
       return Response.json({ data: { status: 4, userid: 42, token: "test-session", vip_type: 1 } });
     }
+    if (request.pathname === "/v7/get_all_list") {
+      assert.equal(request.searchParams.has("token"), false);
+      assert.equal(JSON.parse(options.body).token, "test-session");
+      assert.equal(options.redirect, "manual");
+      return Response.json({ status: 1 });
+    }
     if (request.hostname === "gateway.kugou.com") {
       assert.equal(options.redirect, "manual");
       assert.equal(request.searchParams.get("token"), "test-session");
@@ -288,4 +294,59 @@ test("Kugou follows host video ranking, retries the title alone and excludes unr
   assert.deepEqual(requests, ["Fixture Band", "Fixture", "C".repeat(32), "Fixture Band"]);
   stop();
   assert.equal(provider, null);
+});
+
+test("QR approval arriving after logout or refresh cannot restore the previous session", async (t) => {
+  const { api, registered } = makeMockAPI();
+  const store = api.storage = new Map();
+  api.crypto = { randomBytes, md5: text => createHash("md5").update(text).digest("hex") };
+  activate(api);
+  const { auth } = registered.sources[0];
+  let started, release;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.includes("/v2/qrcode?")) return Response.json({ data: { qrcode: "key" } });
+    started();
+    await new Promise(resolve => { release = resolve; });
+    return Response.json({ data: { status: 4, userid: 42, token: "stale" } });
+  });
+  for (const invalidate of [auth.signOut, auth.qr.start]) {
+    const { key } = await auth.qr.start();
+    const ready = new Promise(resolve => { started = resolve; });
+    const pending = auth.qr.poll(key);
+    await ready;
+    await invalidate();
+    release();
+    assert.equal((await pending).status, "expired");
+    assert.equal(store.size, 0);
+  }
+});
+
+test("Kugou clears only explicitly expired credentials for the checked account", async (t) => {
+  const { api, registered } = makeMockAPI();
+  const session = JSON.stringify({ userid: "42", mid: "1", token: "test" });
+  api.storage = new Map([["session", session]]);
+  api.crypto = { randomBytes, md5: text => createHash("md5").update(text).digest("hex") };
+  t.after(activate(api));
+  const { auth } = registered.sources[0];
+  let response;
+  t.mock.method(globalThis, "fetch", async () => response());
+  for (const fail of [() => { throw new Error("offline"); }, () => Response.json({ status: 0, error_code: 20006 })]) {
+    response = fail;
+    await assert.rejects(auth.status());
+    assert.equal(api.storage.get("session"), session);
+  }
+  for (const error of [{ error_code: 20017 }, { errcode: "20018" }]) {
+    api.storage.set("session", session);
+    response = () => Response.json({ status: 0, ...error });
+    assert.equal((await auth.status()).signedIn, false);
+    assert.equal(api.storage.size, 0);
+  }
+  api.storage.set("session", session);
+  const newer = JSON.stringify({ userid: "42", mid: "1", token: "new" });
+  response = () => {
+    api.storage.set("session", newer);
+    return Response.json({ status: 0, error_code: 20017 });
+  };
+  await assert.rejects(auth.status(), /账号已切换/);
+  assert.equal(api.storage.get("session"), newer);
 });

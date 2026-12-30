@@ -1,7 +1,7 @@
 {
   "id": "youtube",
   "name": "YouTube",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Mixyun",
   "description": "搜索 YouTube 网站的视频、现场演出和直播。",
   "source": "youtube",

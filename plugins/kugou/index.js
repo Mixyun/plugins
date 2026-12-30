@@ -5,15 +5,14 @@ const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
 let api;
-let pendingQR;
 const restricted = new Set();
 
-function signedQuery(params, web) {
+function signedQuery(params, web, body = "") {
   const salt = web ? "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt" : "OIlwieks28dk2k092lksi2UIkp";
   const keys = Object.keys(params).sort();
   const fields = keys.map((key) => `${key}=${params[key]}`);
   if (web) fields.sort();
-  const signature = api.crypto.md5(salt + fields.join("") + salt);
+  const signature = api.crypto.md5(salt + fields.join("") + body + salt);
   const query = keys.map((key) => `${key}=${encodeURIComponent(params[key])}`).join("&");
   return `${query}&signature=${signature}`;
 }
@@ -32,20 +31,33 @@ async function qrRequest(path, mid, fields) {
   return result.data;
 }
 
+// Only the latest challenge can commit a session. Order storage writes so
+// signing out while a previous write is in flight always wins.
+let pendingQR;
+let sessionWrite = Promise.resolve();
+
+function writeSession(change) {
+  const next = sessionWrite.then(change);
+  sessionWrite = next.catch(() => {});
+  return next;
+}
+
 async function startQR() {
+  const attempt = pendingQR = {};
   const mid = Array.from(api.crypto.randomBytes(19), (byte) => String(byte % 100).padStart(2, "0")).join("");
   const data = await qrRequest("qrcode", mid, {
     appid: 1001, type: 1, qrcode_txt: "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&",
   });
   const key = String(data.qrcode || "");
   if (!key) throw new Error("酷狗未返回二维码");
-  pendingQR = { key, mid };
+  if (attempt !== pendingQR) throw new Error("二维码已更新");
+  Object.assign(attempt, { key, mid });
   return { key, url: `https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&qrcode=${encodeURIComponent(key)}` };
 }
 
 async function pollQR(key) {
   const attempt = pendingQR;
-  if (!attempt || attempt.key !== key) return { status: "expired" };
+  if (!key || attempt?.key !== key) return { status: "expired" };
   const data = await qrRequest("get_userinfo_qrcode", attempt.mid, { appid: 1005, qrcode: key, dev: "" });
   if (pendingQR !== attempt) return { status: "expired" };
   switch (Number(data.status)) {
@@ -57,11 +69,11 @@ async function pollQR(key) {
         throw new Error("酷狗未返回有效账号");
       }
       const session = { userid, token: data.token, mid: attempt.mid, name: data.nickname || userid, vip: Number(data.vip_type) > 0 };
-      await api.storage.set("session", JSON.stringify(session));
       pendingQR = null;
+      await writeSession(() => api.storage.set("session", JSON.stringify(session)));
       return { status: "signedIn" };
     }
-    default: return { status: "expired" };
+    default: pendingQR = null; return { status: "expired" };
   }
 }
 
@@ -70,9 +82,50 @@ async function getSession() {
   if (!raw) return null;
   try {
     const session = JSON.parse(raw);
-    if (session?.token && session.mid && /^[1-9]\d*$/.test(session.userid)) return session;
+    if (typeof session?.token === "string" && session.token && typeof session.mid === "string" && session.mid &&
+        /^[1-9]\d*$/.test(session.userid) && Number.isSafeInteger(Number(session.userid))) return session;
   } catch {}
   return null;
+}
+
+function sameSession(a, b) {
+  return a && b && a.userid === b.userid && a.token === b.token && a.mid === b.mid;
+}
+
+function expired(result) {
+  return [result?.error_code, result?.errcode].some(code => [20017, 20018].includes(Number(code)));
+}
+
+async function forgetExpired(session) {
+  return writeSession(async () => {
+    if (!sameSession(session, await getSession())) return false;
+    await api.storage.delete("session");
+    return true;
+  });
+}
+
+async function account() {
+  const session = await getSession();
+  if (!session) return { signedIn: false };
+  // Check a single private library row. Keep the token out of the URL and
+  // discard the result contents; only explicit expiry invalidates a session.
+  const { mid, userid, token } = session;
+  const clienttime = Math.floor(Date.now() / 1000);
+  const body = JSON.stringify({ userid: Number(userid), token, total_ver: 979, type: 2, page: 1, pagesize: 1 });
+  const query = signedQuery({ appid: 1005, clientver: 11430, clienttime, mid, userid, dfid: "-", uuid: "-", plat: 1 }, false, body);
+  const response = await fetch(`https://gateway.kugou.com/v7/get_all_list?${query}`, {
+    method: "POST", redirect: "manual", body,
+    headers: { "x-router": "cloudlist.service.kugou.com", "Content-Type": "application/json", mid,
+      clienttime: String(clienttime), dfid: "-", "User-Agent": USER_AGENT },
+  });
+  const result = await readJSON(response);
+  if (expired(result)) {
+    if (!await forgetExpired(session)) throw sourceError("UNAVAILABLE", "酷狗账号已切换，请刷新");
+    return { signedIn: false };
+  }
+  if (Number(result?.status) !== 1) throw sourceError("UNAVAILABLE", "暂时无法验证酷狗登录状态");
+  if (!sameSession(session, await getSession())) throw sourceError("UNAVAILABLE", "酷狗账号已切换，请刷新");
+  return { signedIn: true, id: String(userid), name: session.name, benefit: session.vip ? "VIP" : "" };
 }
 
 // Ask the provider for the signed-in user's full stream. Membership alone
@@ -91,6 +144,7 @@ async function accountAudio(hash, session) {
   });
   if (!response.ok) return null;
   const result = await response.json();
+  if (expired(result)) await forgetExpired(session);
   if (Number(result.status) !== 1) return null;
   const row = Array.isArray(result.data) ? result.data[0] : result.data || result;
   if (!row || (row.hash && normalizeHash(row.hash) !== hash) || Number(row.is_free_part) === 1 || Number(row.is_freepart) === 1) return null;
@@ -457,14 +511,10 @@ export default function activate(host) {
     name: "酷狗音乐",
     hosts: ["h5.kugou.com", "*.kugou.com", "*.kugou.net"],
     auth: {
-      status: async () => {
-        const session = await getSession();
-        if (!session) return { signedIn: false };
-        return { signedIn: true, id: String(session.userid), name: session.name, benefit: session.vip ? "VIP" : "" };
-      },
+      status: account,
       signOut: async () => {
         pendingQR = null;
-        await api.storage.delete("session");
+        await writeSession(() => api.storage.delete("session"));
       },
       qr: { start: startQR, poll: pollQR },
     },

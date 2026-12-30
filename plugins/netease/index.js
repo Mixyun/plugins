@@ -77,6 +77,11 @@ async function signIn(musicU) {
 }
 
 async function signOut() {
+  pendingQR = null;
+  return writeSession(clearSession);
+}
+
+async function clearSession() {
   await api.storage.delete("musicU");
   sessionCache = "";
   dailyPlaylist = null;
@@ -1175,20 +1180,38 @@ async function qrCheck(key) {
   return { code: Number(json.code), musicU };
 }
 
+// Only the latest challenge can commit a session. Order storage writes so
+// signing out while a previous write is in flight always wins.
+let pendingQR;
+let sessionWrite = Promise.resolve();
+
+function writeSession(change) {
+  const next = sessionWrite.then(change);
+  sessionWrite = next.catch(() => {});
+  return next;
+}
+
 async function startQR() {
+  const attempt = pendingQR = {};
   const key = await qrKey();
+  if (attempt !== pendingQR) throw new Error("二维码已更新");
+  attempt.key = key;
   return { key, url: ORIGIN + "/login?codekey=" + encodeURIComponent(key) };
 }
 
 async function pollQR(key) {
+  const attempt = pendingQR;
+  if (!key || attempt?.key !== key) return { status: "expired" };
   const result = await qrCheck(key);
+  if (pendingQR !== attempt) return { status: "expired" };
   switch (result.code) {
-    case 800: return { status: "expired" };
+    case 800: pendingQR = null; return { status: "expired" };
     case 801: return { status: "waiting" };
     case 802: return { status: "confirm" };
     case 803:
       if (!result.musicU) throw new Error("网易云音乐未返回登录会话");
-      await signIn(result.musicU);
+      pendingQR = null;
+      await writeSession(() => signIn(result.musicU));
       return { status: "signedIn" };
     default: throw new Error("网易云音乐扫码登录返回了未知状态 (" + result.code + ")");
   }
@@ -1248,6 +1271,7 @@ async function biliLyrics(track, q) {
 }
 
 export default function activate(pluginAPI) {
+  pendingQR = null;
   api = pluginAPI;
   deviceId = randomDeviceId();
   sessionCache = undefined;
