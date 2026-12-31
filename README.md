@@ -26,10 +26,10 @@
 如果插件列表已经正常显示，可以直接安装。需要手动配置时，在 **设置 → 插件 → 社区插件市场** 打开远程插件市场，将下面的地址粘贴到「注册表地址」。点击 **验证**，核对插件数量后选择 **使用此注册表**。
 
 ```text
-https://mixyun-market.shizuku11451.workers.dev/registry.json
+https://mixyun.cc/market/registry.json
 ```
 
-已经从其他地址安装过同名插件？先查看[来源冲突与更新排查](docs/marketplace.md)。
+索引、插件和图标均由 `mixyun.cc` 提供。旧客户端仍可使用原来的 Workers 地址。已经从其他地址安装过同名插件？先查看[来源冲突与更新排查](docs/marketplace.md)。
 
 ## 参与维护
 
