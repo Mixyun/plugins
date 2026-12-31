@@ -1,0 +1,22 @@
+[Unit]
+Description=Publish verified MixYun marketplace files
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mixyun-market
+Group=mixyun-market
+StateDirectory=mixyun-market
+StateDirectoryMode=0755
+UMask=0022
+ExecStart=/usr/bin/python3 -I /usr/local/lib/mixyun-market/sync_market.py
+TimeoutStartSec=150
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=

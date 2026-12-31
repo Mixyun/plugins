@@ -1,16 +1,16 @@
 # 插件安装与更新排查
 
-[返回插件目录](../README.md) · [查看线上索引](https://mixyun-market.shizuku11451.workers.dev/registry.json)
+[返回插件目录](../README.md) · [查看线上索引](https://mixyun.cc/market/registry.json)
 
 ### 市场为空或一直加载
 
 在「设置 → 插件 → 社区插件市场」确认远程市场已开启。点击「验证」可先检查地址，点击「使用此注册表」才会切换。浏览器直接打开订阅地址时，正常结果是一份包含 `version`、`themes` 和 `plugins` 的 JSON 文件。
 
-如果 Cloudflare 在当前网络下无法访问，可验证 [GitHub 原始索引](https://raw.githubusercontent.com/Mixyun/plugins/main/registry.json)。两个地址的发布时间可能不同，比较对应插件的 `version` 和 `checksums` 即可确认。
+请填写完整地址 `https://mixyun.cc/market/registry.json`。客户端以索引所在目录为基准下载文件。旧版默认的 [Workers 订阅地址](https://mixyun-market.shizuku11451.workers.dev/registry.json) 继续提供服务。两个入口的发布时间可能相差几分钟。
 
 ### 更新时提示来自其他市场
 
-Mixyun 会记录安装时的注册表地址。先切回原来的订阅地址，再更新该插件。手动放入插件文件夹的同名插件也会阻止市场覆盖。若要迁移，先备份本地插件和配置，再移走手动安装的副本或在设置中移除旧插件，然后从目标市场安装。
+MixYun 会记录安装时的注册表地址。旧客户端手动换源后如果无法更新原有插件，先切回原订阅地址更新，或升级到支持官方地址迁移的客户端。第三方来源和手动安装的同名插件仍会阻止覆盖。切换第三方来源前，请先备份并确认信任新来源。
 
 ### 更新时提示文件校验失败
 

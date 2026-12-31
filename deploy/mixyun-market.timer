@@ -1,0 +1,10 @@
+[Unit]
+Description=Check MixYun marketplace for validated updates
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

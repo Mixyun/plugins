@@ -1,0 +1,11 @@
+redir /market /market/registry.json 302
+redir /market/ /market/registry.json 302
+handle_path /market/* {
+	root * /var/lib/mixyun-market/current
+	header {
+		Cache-Control "no-store, no-transform"
+		X-Content-Type-Options nosniff
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; sandbox"
+	}
+	file_server
+}
